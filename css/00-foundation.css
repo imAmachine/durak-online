@@ -23,9 +23,14 @@
   --felt-ink: #e8ead9;
   --shadow: 0 42px 90px rgba(0, 0, 0, .55);
   --shadow-soft: 0 22px 48px rgba(0, 0, 0, .34);
-  --sidebar: 272px;
   --radius: 20px;
   --ease: cubic-bezier(.22, 1, .36, 1);
+  --accent-contrast: #171208;
+  --overlay-scrim: rgba(3, 9, 6, .72);
+  --page-glow-warm: rgba(200, 160, 92, .1);
+  --page-glow-cool: rgba(70, 128, 96, .14);
+  --surface-sheen: rgba(255, 255, 255, .025);
+  --glass: rgba(8, 13, 10, .84);
   --grain-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   --font-display: 'Cormorant Garamond', 'Iowan Old Style', Georgia, 'Times New Roman', serif;
   --font-sans: 'Manrope', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
@@ -45,8 +50,8 @@ body {
   color: var(--ivory);
   background-color: var(--bg);
   background-image:
-    radial-gradient(1100px 620px at 82% -12%, rgba(200, 160, 92, .1), transparent 62%),
-    radial-gradient(900px 700px at -8% 18%, rgba(70, 128, 96, .14), transparent 60%),
+    radial-gradient(1100px 620px at 82% -12%, var(--page-glow-warm), transparent 62%),
+    radial-gradient(900px 700px at -8% 18%, var(--page-glow-cool), transparent 60%),
     linear-gradient(180deg, rgba(255, 255, 255, .02), transparent 30%);
   background-attachment: fixed;
   font: 400 15px/1.6 var(--font-sans);
@@ -64,6 +69,22 @@ body.modal-open { overflow: hidden; }
 
 button, input, select, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; cursor: pointer; }
+
+.hero-cards,
+.hero-seal,
+.deck-stack,
+.deck-count,
+.table-emblem,
+.opponent-fan,
+.card-face,
+.card-back,
+.hand-card,
+.uno-card,
+.ambient {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 h1, h2, h3, h4 { margin: 0; font-family: var(--font-display); font-weight: 500; }
 p { margin: 0; }
 

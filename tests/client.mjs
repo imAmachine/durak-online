@@ -57,8 +57,11 @@ Object.assign(mainElements['#myHand'], {
 context.getComputedStyle = element => element === handCard ? { width: '64px' } : { paddingLeft: '10px', paddingRight: '10px', overflowX: 'visible' };
 context.matchMedia = () => ({ matches: true });
 vm.runInContext('fitHand()', context);
-assert.ok(Number(handStyles.get('--hand-zoom')) < .7);
-assert.ok(Number(handStyles.get('--hand-zoom')) > 0);
+const handWidth = Number.parseFloat(handStyles.get('--hand-w'));
+const handOverlap = Number.parseFloat(handStyles.get('--overlap'));
+assert.ok(handWidth >= 44 && handWidth <= 52);
+assert.ok(handOverlap > 0 && handOverlap < handWidth);
+assert.ok(handWidth + 29 * (handWidth - handOverlap) <= 280);
 const { context: adminContext, elements: adminElements } = loadClient(true);
 assert.equal(adminElements['#adminPanel'].hidden, true);
 assert.match(adminElements['#adminGate'].innerHTML, /id="aKey"/);
@@ -69,6 +72,14 @@ Object.assign(context, {
 });
 assert.equal(vm.runInContext('readCredentials()', context), null);
 assert.equal(storage.size, 0);
+let savedGame = null;
+context.lobbyGameCatalog = () => [{ id: 'durak' }, { id: 'uno' }];
+context.localStorage = { getItem: key => (key === 'durak.game' ? 'uno' : null), setItem: (key, value) => { savedGame = `${key}=${value}`; } };
+assert.equal(vm.runInContext('loadLobbyGame()', context), 'uno');
+vm.runInContext("saveLobbyGame('durak')", context);
+assert.equal(savedGame, 'durak.game=durak');
+context.localStorage = { getItem: () => 'шахматы' };
+assert.equal(vm.runInContext('loadLobbyGame()', context), 'durak');
 storage.set('durak.client', 'guest');
 storage.set('durak.token', 'a'.repeat(64));
 assert.equal(vm.runInContext('readCredentials()', context), null);
@@ -342,7 +353,7 @@ context.deal = {
 };
 vm.runInContext('animateDeal(deal.game, deal.source, deal.hand, deal.seats)', context);
 assert.deepEqual(flights, [['-100px -190px', 0], ['80px -190px', 90], ['-60px -190px', 180]]);
-assert.deepEqual(arrivals, [360, 450, 540]);
+assert.deepEqual(arrivals, [420, 510, 600]);
 
 const zone = { closest: selector => selector === '#tableDropZone' ? zone : null };
 const pair = { dataset: { attack: '6♠' }, closest: selector => selector === '#tableCards .pair' ? pair : null };

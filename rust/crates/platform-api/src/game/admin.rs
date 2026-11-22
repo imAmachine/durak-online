@@ -95,8 +95,8 @@ pub async fn admin(
             .await
             .iter()
             .filter_map(|(rid, room)| {
-                (room.state.status == durak_engine::Status::Playing
-                    && room.state.players.iter().any(|p| p.id == id && !p.left))
+                ((room.state.status == durak_engine::Status::Playing || room.uno.as_ref().is_some_and(|game| game.status == durak_engine::Status::Playing))
+                    && (room.state.players.iter().any(|p| p.id == id && !p.left) || room.uno.as_ref().is_some_and(|game| game.players.iter().any(|p| p.id == id && !p.left))))
                 .then_some(rid.clone())
             })
             .collect();

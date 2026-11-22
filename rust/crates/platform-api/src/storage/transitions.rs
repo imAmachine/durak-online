@@ -60,15 +60,16 @@ impl Repository {
         if let Some(existing) = existing {
             let stored_history: Option<FinishedGameHistory> = tx
                 .query_row(
-                    "SELECT room,mode,at,loser,bet FROM lobby_history WHERE game_id=?1 AND seq=?2",
+                    "SELECT room,game_type,mode,at,loser,bet FROM lobby_history WHERE game_id=?1 AND seq=?2",
                     params![transition.game_id, transition.seq],
                     |row| {
                         Ok(FinishedGameHistory {
                             room: row.get(0)?,
-                            mode: row.get(1)?,
-                            at: row.get(2)?,
-                            loser: row.get(3)?,
-                            bet: row.get(4)?,
+                            game_type: row.get(1)?,
+                            mode: row.get(2)?,
+                            at: row.get(3)?,
+                            loser: row.get(4)?,
+                            bet: row.get(5)?,
                         })
                     },
                 )
@@ -197,6 +198,7 @@ fn insert_history(
         || h.loser.is_empty()
         || h.at < 0
         || h.bet < 0
+        || !matches!(h.game_type.as_str(), "durak" | "uno")
         || !matches!(h.mode.as_str(), "classic" | "transfer")
     {
         return Err(StorageError::IdempotencyConflict {
@@ -204,14 +206,14 @@ fn insert_history(
             key: game_id.to_owned(),
         });
     }
-    let existing: Option<(String, String, i64, String, i64)> = tx
+    let existing: Option<(String, String, String, i64, String, i64)> = tx
         .query_row(
-            "SELECT room,mode,at,loser,bet FROM lobby_history WHERE game_id=?1 AND seq=?2",
+            "SELECT room,game_type,mode,at,loser,bet FROM lobby_history WHERE game_id=?1 AND seq=?2",
             params![game_id, seq],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )
         .optional()?;
-    let expected = (h.room.clone(), h.mode.clone(), h.at, h.loser.clone(), h.bet);
+    let expected = (h.room.clone(), h.game_type.clone(), h.mode.clone(), h.at, h.loser.clone(), h.bet);
     if let Some(existing) = existing {
         if existing != expected {
             return Err(StorageError::IdempotencyConflict {
@@ -221,7 +223,7 @@ fn insert_history(
         }
         return Ok(());
     }
-    tx.execute("INSERT INTO lobby_history(game_id,seq,room,mode,at,loser,bet) VALUES (?1,?2,?3,?4,?5,?6,?7)", params![game_id,seq,h.room,h.mode,h.at,h.loser,h.bet])?;
+    tx.execute("INSERT INTO lobby_history(game_id,seq,room,game_type,mode,at,loser,bet) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)", params![game_id,seq,h.room,h.game_type,h.mode,h.at,h.loser,h.bet])?;
     Ok(())
 }
 

@@ -5,6 +5,7 @@ mod draw_order;
 mod reference_cases;
 mod setup;
 mod throw_ins;
+mod uno;
 
 fn c(rank: Rank, suit: Suit) -> Card {
     Card::new(rank, suit)

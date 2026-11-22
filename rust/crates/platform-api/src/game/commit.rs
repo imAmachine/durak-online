@@ -1,5 +1,5 @@
 use super::{now, snapshot, status, Account, AppState, Room, EVENT_LIMIT};
-use durak_engine::Mode;
+use durak_engine::{Mode, Status};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -11,7 +11,9 @@ fn record_room(
     data: &Value,
 ) {
     r.seq += 1;
-    let ev = json!({"seq":r.seq,"at":now(),"action":action,"actorId":if actor.is_empty(){None}else{Some(actor)},"actorName":accounts.get(actor).map(|a|a.name.as_str()).unwrap_or(""),"cardId":data.get("cardId"),"targetCardId":data.get("targetCardId"),"status":status(r.state.status),"turnId":r.state.turn_id,"attackerId":r.state.attacker_id,"defenderId":r.state.defender_id,"message":r.message});
+    let room_status = r.uno.as_ref().filter(|_| r.game == "uno").map(|game| status(game.status)).unwrap_or_else(|| status(r.state.status));
+    let turn_id = r.uno.as_ref().filter(|_| r.game == "uno").and_then(|game| game.current_player.clone()).or_else(|| r.state.turn_id.clone());
+    let ev = json!({"seq":r.seq,"at":now(),"action":action,"actorId":if actor.is_empty(){None}else{Some(actor)},"actorName":accounts.get(actor).map(|a|a.name.as_str()).unwrap_or(""),"cardId":data.get("cardId"),"targetCardId":data.get("targetCardId"),"color":data.get("color"),"status":room_status,"turnId":turn_id,"attackerId":r.state.attacker_id,"defenderId":r.state.defender_id,"message":r.message});
     r.events.push(ev);
     if r.events.len() > EVENT_LIMIT {
         r.events.remove(0);
@@ -83,9 +85,13 @@ pub(super) async fn commit_room(
             state_json: serde_json::to_string(r).map_err(|_| ())?,
             accounts: changes,
         };
-        let history = if r.state.status == durak_engine::Status::Finished && !was_finished {
+        let finished_status = r.uno.as_ref().filter(|_| r.game == "uno").is_some_and(|game| game.status == Status::Finished) || r.state.status == Status::Finished;
+        let history = if finished_status && !was_finished {
             let finished = r.state.finished.as_ref();
-            let loser = match finished {
+            let loser = if r.game == "uno" {
+                r.uno.as_ref().and_then(|game| game.winner_id.as_ref()).and_then(|id| after.get(id).map(|account| format!("Победитель: {}", account.name))).unwrap_or_else(|| "Партия UNO завершена".into())
+            } else {
+                match finished {
                 Some(f) if f.draw => "Ничья".to_owned(),
                 Some(f) => f
                     .loser_id
@@ -93,9 +99,11 @@ pub(super) async fn commit_room(
                     .and_then(|id| after.get(id).map(|a| a.name.clone()))
                     .unwrap_or_else(|| "Неизвестный игрок".into()),
                 None => "Ничья".to_owned(),
+                }
             };
             Some(super::super::storage::FinishedGameHistory {
                 room: r.name.clone(),
+                game_type: if r.game == "uno" { "uno".into() } else { "durak".into() },
                 mode: if r.mode == Mode::Transfer {
                     "transfer".into()
                 } else {
@@ -121,16 +129,16 @@ pub(super) async fn publish_room(state: &AppState, r: &Room) {
     let accounts = state.accounts.read().await;
     let clients = state.clients.read().await;
     let connected = clients.keys().cloned().collect();
-    for p in &r.state.players {
-        if !p.left {
-            if let Some(c) = clients.get(&p.id) {
-                c.send(
-                    axum::response::sse::Event::default().data(
-                        json!({"type":"game","state":snapshot(r,&p.id,&accounts,&connected)})
-                            .to_string(),
-                    ),
-                );
-            }
+    let player_ids: Vec<_> = if r.game == "uno" {
+        r.uno.as_ref().map(|game| game.players.iter().filter(|p| !p.left).map(|p| p.id.clone()).collect()).unwrap_or_default()
+    } else {
+        r.state.players.iter().filter(|p| !p.left).map(|p| p.id.clone()).collect()
+    };
+    for player_id in player_ids {
+        if let Some(c) = clients.get(&player_id) {
+            c.send(axum::response::sse::Event::default().data(
+                json!({"type":"game","state":snapshot(r, &player_id, &accounts, &connected)}).to_string(),
+            ));
         }
     }
     drop(clients);

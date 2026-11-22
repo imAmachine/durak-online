@@ -1,6 +1,8 @@
 import { createApi, requestJSON } from './api.js';
 import { clubDate, clubMoment, generatePassword } from './shared.js';
-import { cardAriaLabel, cardBackHTML, cardCornersHTML, cardHTML, handCardHTML } from './card-markup.js';
+import { cardAriaLabel, cardBackHTML, cardCornersHTML, cardHTML, handCardHTML, unoCardHTML, unoHandCardHTML } from './card-markup.js';
+import { gameDefinition, gameModeLabel, lobbyGameCatalog } from './games.js';
+import { audioState, playGameSound, setSoundEnabled, unlockAudio } from './sound.js';
 function readCredentials() {
   try {
     const clientId = sessionStorage.getItem('durak.client');
@@ -34,6 +36,7 @@ const state = {
   lobby: { rooms: [], online: 0, history: [] },
   game: null,
   filter: 'all',
+  lobbyGame: loadLobbyGame(),
   view: 'lobby',
   autoOpen: true,
   source: null,
@@ -43,8 +46,27 @@ const state = {
   lastEventSeq: 0,
   lastEventRoom: null,
   renderedGame: null,
+  pendingHandCards: new Set(),
+  pendingHandRoom: null,
   suppressClick: false,
+  selectedCardId: null,
+  actionTimer: null,
 };
+
+function loadLobbyGame() {
+  try {
+    const saved = localStorage.getItem('durak.game');
+    return lobbyGameCatalog().some(game => game.id === saved) ? saved : 'durak';
+  } catch (error) {
+    return 'durak';
+  }
+}
+
+function saveLobbyGame(id) {
+  try {
+    localStorage.setItem('durak.game', id);
+  } catch (error) {}
+}
 
 function loadProfile() {
   try {
@@ -435,7 +457,7 @@ function renderCabinet() {
           <h2>Последние партии клуба</h2>
           ${recent.length ? `<ul class="cab-history">${recent.map(item => `
             <li>
-              <span class="cab-history-main"><strong>${esc(item.room || 'Партия')}</strong><small>${item.mode === 'transfer' ? 'Переводной' : 'Подкидной'}${item.bet ? ` · ставка ${chips(item.bet)}` : ''}</small></span>
+              <span class="cab-history-main"><strong>${esc(item.room || 'Партия')}</strong><small>${item.game_type === 'uno' ? 'UNO' : (item.mode === 'transfer' ? 'Переводной' : 'Подкидной')}${item.bet ? ` · ставка ${chips(item.bet)}` : ''}</small></span>
               <span class="cab-history-side"><em>${esc(item.loser || '—')}</em><small>${esc(clubMoment(item.at))}</small></span>
             </li>`).join('')}</ul>` : '<p class="cab-empty">Партий пока не было. Соберите стол.</p>'}
         </section>
@@ -475,6 +497,29 @@ function signOut() {
 }
 
 /* lobby */
+function renderSoundToggle() {
+  const button = document.querySelector('#soundToggle');
+  if (!button) return;
+  const enabled = audioState();
+  button.textContent = enabled ? 'Звук: вкл.' : 'Звук: выкл.';
+  button.setAttribute('aria-pressed', String(enabled));
+  button.setAttribute('aria-label', enabled ? 'Выключить звуки' : 'Включить звуки');
+}
+
+function bindSound() {
+  const button = document.querySelector('#soundToggle');
+  if (!button) return;
+  renderSoundToggle();
+  button.addEventListener('pointerdown', () => { unlockAudio(); });
+  button.addEventListener('click', () => {
+    setSoundEnabled(!audioState());
+    unlockAudio();
+    renderSoundToggle();
+  });
+  document.addEventListener('pointerdown', () => { unlockAudio(); }, { once: true, passive: true });
+  document.addEventListener('keydown', () => { unlockAudio(); }, { once: true });
+}
+
 function renderMasthead() {
   const now = new Date();
   const weekday = now.toLocaleDateString('ru-RU', { weekday: 'long' });
@@ -490,13 +535,18 @@ function filterLobbyRooms(rooms, filter) {
 function renderLobby() {
   document.querySelector('#onlineCount').textContent = state.lobby.online;
   const grid = document.querySelector('#gamesGrid');
-  const rooms = filterLobbyRooms(state.lobby.rooms, state.filter);
+  const rooms = filterLobbyRooms(state.lobby.rooms.filter(room => (room.game || 'durak') === state.lobbyGame), state.filter);
   document.querySelector('#roomCount').textContent = rooms.length ? String(rooms.length).padStart(2, '0') : '';
   const tables = state.lobby.rooms.length;
   const online = Number(state.lobby.online) || 0;
   document.querySelector('#mastheadNote').textContent = tables
     ? `${tables} ${wordForm(tables, ['стол', 'стола', 'столов'])} · ${online} ${wordForm(online, ['игрок', 'игрока', 'игроков'])}`
     : 'Клуб открыт, столы свободны';
+  if (state.lobbyGame === 'uno' && !gameDefinition({ game: 'uno' }).ready) {
+    grid.setAttribute('aria-busy', 'false');
+    grid.innerHTML = '<div class="empty-state"><span class="empty-symbol" aria-hidden="true">＋</span><div><h3>UNO скоро появится</h3><p>Мы готовим игру для вашей компании.</p></div></div>';
+    return;
+  }
   grid.setAttribute('aria-busy', String(!state.connected));
   if (!state.connected) {
     grid.innerHTML = '<div class="empty-state"><span class="empty-symbol" aria-hidden="true">♠</span><h3>Готовим столы</h3><p>Ждём соединения с сервером. Подключимся автоматически.</p></div>';
@@ -509,7 +559,8 @@ function renderLobby() {
     return;
   }
   const markup = rooms.map(room => {
-    const modeLabel = room.mode === 'transfer' ? 'Переводной' : 'Подкидной';
+    const game = gameDefinition(room);
+    const modeLabel = gameModeLabel(room);
     const playing = room.status === 'playing';
     const mine = Boolean(state.game && state.game.room.id === room.id);
     const bet = Number(room.bet) || 0;
@@ -520,6 +571,7 @@ function renderLobby() {
       <article class="game-card">
         <div class="game-head">
           <div>
+            <div class="game-game-label"><span aria-hidden="true">${game.icon}</span>${esc(game.shortTitle)}</div>
             <h3 class="game-title">${esc(room.name)}</h3>
             <div class="game-meta">Создатель: ${esc(room.host)}</div>
           </div>
@@ -583,12 +635,13 @@ function openGameView() {
 
 /* create / join / history / rules / settings modals */
 function openCreateModal() {
-  const defaultName = `${state.account.name || state.profile.name} — партия`;
+  const uno = state.lobbyGame === 'uno';
+  const defaultName = `${state.account.name || state.profile.name} — ${uno ? 'UNO' : 'партия'}`;
   const options = BET_OPTIONS.map(bet => `<option value="${bet}" ${bet > state.account.balance ? 'disabled' : ''}>${betLabel(bet)}</option>`).join('');
   openModal(`
-    ${modalHeadingHTML('НОВАЯ ИГРА', 'Создать лобби', 'После создания вы получите код приглашения для друзей')}
-    <label>Название лобби<input id="mRoomName" maxlength="40" value="${esc(defaultName)}"></label>
-    <div class="modal-grid">
+    ${modalHeadingHTML(uno ? 'НОВАЯ ИГРА · UNO' : 'НОВАЯ ИГРА', uno ? 'Создать стол UNO' : 'Создать лобби', 'После создания вы получите код приглашения для друзей')}
+    <label>Название стола<input id="mRoomName" maxlength="40" value="${esc(defaultName)}"></label>
+    ${uno ? '<p class="modal-note uno-modal-note">Цвет, действие и удача решают всё. Раздача начинается после подключения двух игроков.</p>' : `<div class="modal-grid">
       <label>Режим
         <select id="mMode">
           <option value="classic">Подкидной</option>
@@ -605,10 +658,11 @@ function openCreateModal() {
         <select id="mBet">${options}</select>
       </label>
     </div>
-    <p class="modal-note">Ставку вносит каждый игрок при старте партии. Дурак остаётся без своей ставки, остальные делят банк. Баланс: ${chips(state.account.balance)} фишек.</p>
-    ${primaryButtonHTML('mCreate', 'Создать лобби', true)}
+    <p class="modal-note">Ставку вносит каждый игрок при старте партии. Дурак остаётся без своей ставки, остальные делят банк. Баланс: ${chips(state.account.balance)} фишек.</p>`}
+    ${primaryButtonHTML('mCreate', uno ? 'Создать стол UNO' : 'Создать лобби', true)}
   `, root => {
-    root.querySelector('#mBet').addEventListener('change', event => {
+    const betField = root.querySelector('#mBet');
+    if (betField) betField.addEventListener('change', event => {
       if (Number(event.target.value) > state.account.balance) {
         event.target.value = '0';
         toast('Недостаточно фишек для такой ставки');
@@ -620,10 +674,11 @@ function openCreateModal() {
       try {
         const data = await api('/api/rooms', {
           clientId,
-          name: root.querySelector('#mRoomName').value.trim() || 'Партия',
-          mode: root.querySelector('#mMode').value,
-          deckSize: Number(root.querySelector('#mDeck').value),
-          bet: Number(root.querySelector('#mBet').value),
+          name: root.querySelector('#mRoomName').value.trim() || (uno ? 'Партия UNO' : 'Партия'),
+          gameType: uno ? 'uno' : 'durak',
+          mode: uno ? 'classic' : root.querySelector('#mMode').value,
+          deckSize: uno ? 0 : Number(root.querySelector('#mDeck').value),
+          bet: uno ? 0 : Number(root.querySelector('#mBet').value),
         });
         if (data.account) state.account = data.account;
         if (data.room) rememberSeatRoom(data.room.id);
@@ -674,7 +729,7 @@ function openHistoryModal() {
     <div class="modal-label">АРХИВ</div>
     <h2>История игр</h2>
     <p class="modal-subtitle">Последние завершённые партии на сервере</p>
-    ${items.length ? `<ul class="history-list">${items.map(item => `<li><span>${esc(item.room)}<br><small>${item.mode === 'transfer' ? 'Переводной' : 'Подкидной'}${item.bet ? ` · ставка ${chips(item.bet)}` : ''} · ${clubMoment(item.at)}</small></span><strong>${item.loser === 'Ничья' ? 'Ничья' : `${esc(item.loser)} проиграл`}</strong></li>`).join('')}</ul>` : '<div class="empty-state">Пока ни одна партия не завершилась</div>'}
+    ${items.length ? `<ul class="history-list">${items.map(item => `<li><span>${esc(item.room)}<br><small>${item.game_type === 'uno' ? 'UNO' : (item.mode === 'transfer' ? 'Переводной' : 'Подкидной')}${item.bet ? ` · ставка ${chips(item.bet)}` : ''} · ${clubMoment(item.at)}</small></span><strong>${item.loser === 'Ничья' ? 'Ничья' : `${esc(item.loser)} проиграл`}</strong></li>`).join('')}</ul>` : '<div class="empty-state">Пока ни одна партия не завершилась</div>'}
   `);
 }
 
@@ -696,15 +751,89 @@ const RULES_HTML = `
   </ul>
 `;
 
+const UNO_RULES_HTML = `
+  <div class="modal-label">ПРАВИЛА UNO</div>
+  <h2>Как играть в UNO</h2>
+  <p class="modal-subtitle">Сервер проверяет цвет, значение и штрафные карты</p>
+  <ul class="rules-list">
+    <li>Кладите карту того же цвета или того же значения, что и верхняя карта сброса.</li>
+    <li>Дикая карта меняет цвет: новый цвет выбирается сразу после хода.</li>
+    <li>«+2» и «+4» передают штраф следующему игроку: он берёт карты и пропускает ход.</li>
+    <li>«Стоп» пропускает соперника, «Наоборот» меняет направление хода.</li>
+    <li>Если в руке осталось две карты, сначала объявите «UNO!», иначе ход не пройдёт.</li>
+    <li>Побеждает тот, кто первым останется без карт.</li>
+    <li>Выход активного игрока из комнаты завершает партию его поражением. Если все отключились, через пять минут партия отменяется с возвратом ставок.</li>
+  </ul>
+`;
+
 function openRulesModal() {
-  openModal(RULES_HTML);
+  openModal(document.body.dataset.game === 'uno' ? UNO_RULES_HTML : RULES_HTML);
 }
+
+function applyViewTheme() {
+  const inGame = state.view === 'game' && Boolean(state.game);
+  const id = inGame ? (state.game.room.game || 'durak') : state.lobbyGame;
+  applyGameTheme(id);
+  const lobby = document.querySelector('#lobbyView');
+  if (!inGame && lobby && lobby.dataset.game !== id) selectLobbyGame(id);
+}
+
+function applyGameTheme(id) {
+  if (!id || document.body.dataset.game === id) return;
+  const uno = id === 'uno';
+  document.body.dataset.game = id;
+  const screen = document.querySelector('#gameScreen');
+  if (screen) screen.dataset.game = id;
+  const glyph = document.querySelector('.brand-glyph');
+  if (glyph) glyph.textContent = uno ? 'UNO' : '♠';
+  document.querySelectorAll('.ambient-layer').forEach(layer => layer.replaceChildren());
+  startAmbient();
+}
+function selectLobbyGame(id) {
+  const game = lobbyGameCatalog().find(item => item.id === id);
+  if (!game) return;
+  state.lobbyGame = game.id;
+  state.filter = 'all';
+  const uno = game.id === 'uno';
+  applyGameTheme(game.id);
+  document.querySelector('#lobbyView').dataset.game = game.id;
+  saveLobbyGame(game.id);
+  document.querySelectorAll('#gameSwitch button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.game === game.id)));
+  document.querySelectorAll('#lobbyFilter button').forEach(button => {
+    const active = button.dataset.filter === 'all';
+    button.classList.toggle('filter-active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+  document.querySelector('#lobbyFilter').hidden = uno;
+  document.querySelector('#lobbyRules').hidden = false;
+  document.querySelector('#lobbyRules').innerHTML = uno ? '<article class="rule-card"><span class="rule-icon" aria-hidden="true">01</span><h3>Совпадай</h3><p>Клади карту того же цвета или значения, что лежит сверху сброса.</p></article><article class="rule-card"><span class="rule-icon" aria-hidden="true">02</span><h3>Меняй цвет</h3><p>Дикие карты позволяют выбрать новый цвет и перевернуть ход.</p></article><article class="rule-card"><span class="rule-icon" aria-hidden="true">03</span><h3>Кричи UNO</h3><p>Останься с одной картой и объяви UNO первым.</p></article>' : '<article class="rule-card"><span class="rule-icon" aria-hidden="true">01</span><h3>Подкидной</h3><p>Знакомая классика. Подкидывайте карты того же достоинства, что уже на столе.</p></article><article class="rule-card"><span class="rule-icon" aria-hidden="true">02</span><h3>Переводной</h3><p>Добавьте интригу. Переведите ход картой того же достоинства на соседа.</p></article><article class="rule-card"><span class="rule-icon" aria-hidden="true">03</span><h3>Всё по правилам</h3><p>Мы проверяем ходы и считаем карты. Вам остаётся наслаждаться партией.</p></article>';
+  document.querySelector('#createBtn').disabled = !game.ready;
+  document.querySelector('#heroCreateBtn').disabled = !game.ready;
+  document.querySelector('#heroCreateBtn').textContent = uno ? 'Создать стол UNO ↗' : 'Собрать компанию ↗';
+  document.querySelector('#heroKicker').innerHTML = uno ? '<span aria-hidden="true">＋</span> ЯРКАЯ ИГРА ДЛЯ КОМПАНИИ' : '<span aria-hidden="true">♠</span> КЛАССИКА В ХОРОШЕЙ КОМПАНИИ';
+  document.querySelector('#heroTitle').innerHTML = uno ? 'UNO для своих.<br><em>Время менять цвет.</em>' : 'Мужиков за стол.<br><em>Женщин под стол</em>';
+  document.querySelector('#heroDescription').textContent = uno ? 'Собирайте друзей для яркой карточной игры. Меняйте цвет, темп и правила хода.' : 'Сыграй в картишки в правильном месте в правильном коллективе.';
+  document.querySelector('#heroDetails').innerHTML = uno ? '<span>2–6 игроков</span><span>108 карт</span><span>Цвет решает всё</span>' : '<span>2–6 игроков</span><span>36 или 52 карты</span><span>Ставки фишками</span>';
+  document.querySelector('.hero-cards').innerHTML = uno ? `${unoCardHTML({ color: 'red', value: '7' }, { className: 'uno-hero-card c1' })}${unoCardHTML({ color: 'yellow', value: 'reverse' }, { className: 'uno-hero-card c2' })}${unoCardHTML({ color: 'green', value: '2' }, { className: 'uno-hero-card c3' })}${unoCardHTML({ color: 'blue', value: 'draw-two' }, { className: 'uno-hero-card c4' })}<span class="hero-note">МЕНЯЙ ЦВЕТ</span><div class="hero-seal" aria-hidden="true"><span>UNO</span><small>ИГРА<br>ДЛЯ СВОИХ</small></div>` : '<div class="playing-card dark-card c1"><span class="hero-card-rank">Т<small>♣</small></span><span class="hero-card-suit">♣</span><span class="hero-card-bottom">Т<small>♣</small></span></div><div class="playing-card red-card c2"><span class="hero-card-rank">Т<small>♦</small></span><span class="hero-card-suit">♦</span><span class="hero-card-bottom">Т<small>♦</small></span></div><div class="playing-card red-card c3"><span class="hero-card-rank">Т<small>♥</small></span><span class="hero-card-suit">♥</span><span class="hero-card-bottom">Т<small>♥</small></span></div><div class="playing-card dark-card c4"><span class="hero-card-rank">Т<small>♠</small></span><span class="hero-card-suit">♠</span><span class="hero-card-bottom">Т<small>♠</small></span></div><span class="hero-note">ХОД ЗА ВАМИ</span><div class="hero-seal" aria-hidden="true"><span>♠</span><small>ЗАКРЫТЫЙ<br>КЛУБ</small></div>';
+  renderLobby();
+}
+
 function bindMainPage() {
+  const gameSwitch = document.querySelector('#gameSwitch');
+  if (gameSwitch) {
+    gameSwitch.innerHTML = lobbyGameCatalog().map(game => `<button type="button" data-game="${esc(game.id)}" aria-pressed="${game.id === state.lobbyGame}"><span aria-hidden="true">${esc(game.icon)}</span> ${esc(game.shortTitle)}</button>`).join('');
+    gameSwitch.addEventListener('click', event => {
+      const button = event.target.closest('button[data-game]');
+      if (button) selectLobbyGame(button.dataset.game);
+    });
+  }
   document.querySelector('#createBtn').addEventListener('click', openCreateModal);
   document.querySelector('#heroCreateBtn').addEventListener('click', openCreateModal);
   document.querySelector('#joinRoomBtn').addEventListener('click', () => openJoinModal());
+  if (document.querySelector('#lobbyRulesBtn')) document.querySelector('#lobbyRulesBtn').addEventListener('click', openRulesModal);
   document.querySelector('#historyBtn').addEventListener('click', openHistoryModal);
   document.querySelector('#gameRules').addEventListener('click', openRulesModal);
+  if (typeof lobbyGameCatalog === 'function') selectLobbyGame(state.lobbyGame);
 }
 
 
@@ -732,30 +861,11 @@ function openPlayerPreview(player) {
 
 function bindNavigation() {
   document.querySelector('#cabinetBack').addEventListener('click', () => setView('lobby'));
+  if (document.querySelector('#brandHome')) document.querySelector('#brandHome').addEventListener('click', () => setView('lobby'));
   new ResizeObserver(() => {
     fitHand();
     fitTable();
   }).observe(document.querySelector('#myHand'));
-  document.querySelectorAll('.nav-item').forEach(item => {
-    item.addEventListener('click', () => {
-      const view = item.dataset.view;
-      if (view === 'lobby') {
-        setView('lobby');
-      } else if (view === 'mygames') {
-        restoreSavedRoom(readSeatRoom()).then(restored => {
-          if (restored) return;
-          openModal(`<div class="modal-label">МОИ ИГРЫ</div><h2>Активных игр нет</h2><p class="modal-subtitle">Создайте лобби или войдите по коду друга</p>${primaryButtonHTML('mEmptyCreate', 'Создать лобби', true)}`, root => {
-            root.querySelector('#mEmptyCreate').addEventListener('click', openCreateModal);
-          });
-        });
-      } else if (view === 'cabinet') {
-        renderCabinet();
-        setView('cabinet');
-      } else if (view === 'rules') {
-        openRulesModal();
-      }
-    });
-  });
 }
 
 
@@ -766,12 +876,7 @@ function setView(view) {
   document.querySelector('#lobbyView').style.display = gameActive || view === 'cabinet' ? 'none' : '';
   document.querySelector('#cabinetView').hidden = view !== 'cabinet';
   document.querySelector('#gameScreen').classList.toggle('active', gameActive);
-  document.querySelectorAll('.nav-item').forEach(item => {
-    const active = item.dataset.view === view || (view === 'game' && item.dataset.view === 'mygames');
-    item.classList.toggle('active', active);
-    if (active) item.setAttribute('aria-current', 'page');
-    else item.removeAttribute('aria-current');
-  });
+  applyViewTheme();
   updateResumeButton();
   if (gameActive) {
     fitHand();
@@ -819,7 +924,21 @@ async function restoreLeftSeat() {
 
 async function restoreSavedRoom(roomId) {
   if (!roomId || !clientId || !sessionToken) return false;
+  await waitForConnection();
   return rejoinRoom(roomId);
+}
+
+function waitForConnection(timeout = 5000) {
+  if (state.connected) return Promise.resolve(true);
+  return new Promise(resolve => {
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (state.connected || Date.now() - started > timeout) {
+        clearInterval(timer);
+        resolve(state.connected);
+      }
+    }, 60);
+  });
 }
 
 async function rejoinRoom(roomId) {
@@ -919,8 +1038,10 @@ function applyGameEvent(game) {
   if (state.leavingRoom) return;
   state.game = game;
   if (state.actionPending && incomingSeq > state.actionPendingSeq) {
+    if (typeof clearTimeout === 'function') clearTimeout(state.actionTimer);
     state.actionPending = false;
     state.actionPendingSeq = 0;
+    state.selectedCardId = null;
     document.querySelector('#gameScreen').setAttribute('aria-busy', 'false');
   }
   if (state.autoOpen) {
@@ -1035,8 +1156,11 @@ function flyCard(node, from) {
   ], { duration: 380, easing: 'cubic-bezier(.22,1,.36,1)' });
 }
 
-function animateCardFlight(ghost, from, to, delay, duration, waitingOpacity) {
-  if (!from?.width || !to?.width) return;
+function animateCardFlight(ghost, from, to, delay, duration, waitingOpacity, onLand) {
+  if (!from?.width || !to?.width) {
+    onLand?.();
+    return null;
+  }
   ghost.classList.add('card-ghost');
   ghost.setAttribute('aria-hidden', 'true');
   Object.assign(ghost.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
@@ -1049,7 +1173,12 @@ function animateCardFlight(ghost, from, to, delay, duration, waitingOpacity) {
     { translate: `${dx}px ${dy}px`, scale: .36, opacity: 1, offset: .86 },
     { translate: `${dx}px ${dy}px`, scale: .25, opacity: 0 }
   ], { duration, delay, fill: 'backwards', easing: 'cubic-bezier(.35,0,.3,1)' });
-  animation.onfinish = animation.oncancel = () => ghost.remove();
+  animation.onfinish = () => {
+    ghost.remove();
+    onLand?.();
+  };
+  animation.oncancel = () => ghost.remove();
+  return animation;
 }
 
 function roundRefills(previous, game) {
@@ -1082,7 +1211,7 @@ function animateDeal(game, source, handRoot, seatRoot) {
         const ghost = document.createElement('span');
         ghost.className = 'card-back';
         animateCardFlight(ghost, source, target, delay, 420, 0);
-        card.animate([{ opacity: 0 }, { opacity: 1 }], { delay: delay + 360, duration: 60, fill: 'backwards' });
+        card.animate([{ opacity: 0 }, { opacity: 1 }], { delay: delay + 420, duration: 1, fill: 'backwards' });
       }
       delay += 90;
     }
@@ -1090,6 +1219,11 @@ function animateDeal(game, source, handRoot, seatRoot) {
 }
 
 function animateRoundEnd(previous, game, cards, source, handRoot, seatRoot) {
+  const reveal = cardId => {
+    state.pendingHandCards.delete(cardId);
+    const card = [...handRoot.querySelectorAll('.hand-card')].find(item => item.dataset.card === cardId);
+    if (card) card.classList.remove('deal-pending');
+  };
   const targets = new Map([...seatRoot.querySelectorAll('.seat')].map(seat => [seat.dataset.seat, seat.getBoundingClientRect()]));
   targets.set(game.you?.id, handRoot.querySelector('.hand-slot:last-child')?.getBoundingClientRect() || handRoot.getBoundingClientRect());
   const destination = previous.takePending ? targets.get(previous.defenderId) : { left: innerWidth / 2, top: -120, width: 1, height: 1 };
@@ -1109,10 +1243,15 @@ function animateRoundEnd(previous, game, cards, source, handRoot, seatRoot) {
   });
   let delay = sweepDuration + Math.max(0, cards.length - 1) * sweepStep;
   for (const { id, count } of roundRefills(previous, game)) {
+    const takenIds = previous.takePending ? previous.table.flatMap(row => [row.attack.id, row.defense?.id].filter(Boolean)) : [];
+    const cardsToReveal = id === game.you?.id
+      ? sortHand(game.hand.filter(card => !previous.hand.some(item => item.id === card.id) && !takenIds.includes(card.id)), game.trump).slice(0, count)
+      : [];
     for (let index = 0; index < count; index += 1) {
       const ghost = document.createElement('span');
       ghost.className = 'card-back';
-      animateCardFlight(ghost, source, targets.get(id), delay + index * 80, 400, 0);
+      const cardId = cardsToReveal[index]?.id;
+      animateCardFlight(ghost, source, targets.get(id), delay + index * 80, 400, 0, cardId ? () => reveal(cardId) : null);
     }
     delay += 400 + (count - 1) * 80 + 120;
   }
@@ -1200,11 +1339,14 @@ function endCardDrag(event) {
   const drag = cardDrag;
   if (!drag || event.pointerId !== drag.pointerId) return;
   const target = drag.ghost && dragMode(drag.card, document.elementFromPoint(event.clientX, event.clientY));
+  const distance = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
   cancelCardDrag(event);
   if (!drag.ghost) return;
+  if (!target && distance < 18) return;
   state.suppressClick = true;
   setTimeout(() => { state.suppressClick = false; }, 0);
   if (target) act(target.mode, drag.card.id, target.row);
+  else toast('Перетащите карту в подсвеченную зону');
 }
 
 function cancelCardDrag(event) {
@@ -1292,10 +1434,21 @@ function renderTablePairs(rows) {
   table.querySelectorAll('.pair').forEach(pair => pair.remove());
   table.insertAdjacentHTML('beforeend', rows.map((row, index) => `<div class="pair" data-pair="${index}" data-attack="${esc(row.attack.id)}">${cardHTML(row.attack, `attack ${row.defense ? '' : 'target'}`, true)}${row.defense ? cardHTML(row.defense, 'defense') : ''}</div>`).join(''));
   table.querySelectorAll('.target').forEach(target => {
-    target.addEventListener('click', event => {
+    target.setAttribute('role', 'button');
+    target.setAttribute('tabindex', '0');
+    target.setAttribute('aria-label', `Выбрать карту ${target.dataset.targetCard} для защиты`);
+    const defend = event => {
       event.stopPropagation();
-      const cardId = document.querySelector('.hand-card:focus')?.dataset.card;
+      const cardId = state.selectedCardId;
       if (cardId) playCard(cardId, target.dataset.targetCard);
+      else toast('Сначала выберите карту в руке');
+    };
+    target.addEventListener('click', defend);
+    target.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        defend(event);
+      }
     });
   });
   return table;
@@ -1341,6 +1494,7 @@ function renderHand(game, previousHand, animateNewCards) {
     handRoot.dataset.signature = handSignature;
     handRoot.innerHTML = hand.map(card => handCardHTML(card, dimmed(card))).join('');
     handRoot.querySelectorAll('.hand-card').forEach((button, index) => {
+      if (state.pendingHandRoom === game.room.id && state.pendingHandCards.has(button.dataset.card)) button.classList.add('deal-pending');
       const card = hand[index];
       button.setAttribute('aria-label', cardAriaLabel(card));
       if (!previousHand.has(button.dataset.card) && animateNewCards) {
@@ -1353,7 +1507,11 @@ function renderHand(game, previousHand, animateNewCards) {
           state.suppressClick = false;
           return;
         }
-        playCard(button.dataset.card);
+        state.selectedCardId = state.selectedCardId === button.dataset.card ? null : button.dataset.card;
+        handRoot.querySelectorAll('.hand-card.selected').forEach(card => card.classList.remove('selected'));
+        if (state.selectedCardId) button.classList.add('selected');
+        const hasTarget = game.you?.role === 'defender' && game.table.some(row => !row.defense && beats(row.attack, game.hand.find(card => card.id === button.dataset.card), game.trump));
+        if (!hasTarget) playCard(button.dataset.card);
       });
     });
     if (focusedCard) {
@@ -1364,9 +1522,58 @@ function renderHand(game, previousHand, animateNewCards) {
   return handRoot;
 }
 
+function renderUnoGame(game) {
+  const hand = game.hand || [];
+  const gameScreen = document.querySelector('#gameScreen');
+  gameScreen.dataset.game = 'uno';
+  applyViewTheme();
+  document.querySelector('#tableName').textContent = game.room.name;
+  document.querySelector('#tableMode').textContent = `UNO · ${game.currentColor ? `цвет ${game.currentColor}` : 'выберите цвет'}`;
+  document.querySelector('#roomCode').textContent = `КОД ${game.room.id}`;
+  document.querySelector('#tableStatusTitle').textContent = game.room.status === 'waiting' ? 'Собираем игроков' : game.you?.turn ? 'Ваш ход' : 'Ход соперника';
+  document.querySelector('#tableStatusHint').textContent = game.message || 'Совпадение по цвету или значению';
+  document.querySelector('#tableStatus').dataset.turn = String(Boolean(game.you?.turn));
+  document.querySelector('#trumpCard').innerHTML = '';
+  document.querySelector('#deckCount').textContent = game.deck ?? '—';
+  document.querySelector('#mobileDeckCount').textContent = game.deck ?? '—';
+  document.querySelector('#mobileTrumpSuit').textContent = 'UNO';
+  document.querySelector('#trumpSuit').textContent = 'UNO';
+  document.querySelector('.table-emblem span').textContent = 'UNO';
+  document.querySelector('#tableCards').innerHTML = game.topCard ? `<div class="uno-discard">${unoCardHTML(game.topCard)}</div>` : '';
+  document.querySelector('#seats').innerHTML = (game.players || []).filter(player => player.id !== game.you?.id).map(player => `<div class="seat uno-seat ${player.turn ? 'turn' : ''}"><span class="seat-main"><strong>${esc(player.name)}</strong><small>${player.cards} карт${player.turn ? ' · ходит' : ''}</small></span><span class="uno-seat-pips">${Array.from({ length: Math.min(Number(player.cards) || 0, 12) }, () => '<i></i>').join('')}</span></div>`).join('');
+  const handRoot = document.querySelector('#myHand');
+  const handSignature = `uno|${game.room.id}|${game.canPlay ? 1 : 0}|${hand.map(card => card.id).join(',')}`;
+  if (handRoot.dataset.signature !== handSignature) {
+    cancelCardDrag();
+    handRoot.dataset.signature = handSignature;
+    handRoot.innerHTML = hand.map(card => unoHandCardHTML(card, Boolean(game.canPlay))).join('');
+    handRoot.querySelectorAll('.hand-card').forEach(button => button.addEventListener('click', () => {
+      if (!button.disabled) act('play', button.dataset.card);
+    }));
+  }
+  const actions = document.querySelector('#gameActions');
+  const buttons = [];
+  if (game.room.status === 'playing' && game.you?.turn) buttons.push({ action: 'draw', label: 'Взять карту', style: 'secondary-btn' });
+  if (game.canChooseColor) ['red', 'yellow', 'green', 'blue'].forEach(color => buttons.push({ action: 'chooseColor', cardId: color, label: color, style: `uno-color-btn uno-${color}` }));
+  if (game.canCallUno) buttons.push({ action: 'callUno', label: 'UNO!', style: 'primary-btn uno-call' });
+  if (game.canStart) buttons.push({ action: 'start', label: 'Начать игру', style: 'primary-btn' });
+  actions.innerHTML = buttons.map(button => `<button class="${button.style}" data-action="${button.action}" ${button.cardId ? `data-card="${button.cardId}"` : ''}>${button.label}</button>`).join('');
+  actions.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => act(button.dataset.action, button.dataset.card)));
+  renderFinish(game);
+  fitHand();
+  fitTable();
+  syncTableMetrics();
+}
+
 function renderGame() {
   const game = state.game;
   if (!game) return;
+  document.querySelector('#gameScreen').dataset.game = game.room.game || 'durak';
+  applyViewTheme();
+  if (game.room.game === 'uno') {
+    renderUnoGame(game);
+    return;
+  }
   const previous = state.renderedGame?.room.id === game.room.id ? state.renderedGame : null;
   state.renderedGame = game;
   const handNodes = [...document.querySelectorAll('#myHand .hand-card')];
@@ -1389,9 +1596,21 @@ function renderGame() {
   const lastActor = lastEvent && lastEvent.actorId ? lastEvent.actorId : null;
   const myId = game.you && game.you.id;
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (fresh && lastEvent) playGameSound(lastEvent.action);
   const roundEnded = fresh && lastEvent.action === 'pass' && previous?.table.length && !game.table.length;
   document.querySelector('#tableName').textContent = game.room.name;
-  const modeLabel = game.room.mode === 'transfer' ? 'Переводной' : 'Подкидной';
+  const statusTitle = document.querySelector('#tableStatusTitle');
+  const statusHint = document.querySelector('#tableStatusHint');
+  if (statusTitle && statusHint) {
+    const turnPlayer = game.players.find(player => player.id === game.turnId);
+    const defenderPlayer = game.players.find(player => player.role === 'defender');
+    const title = game.room.status === 'waiting' ? 'Ожидаем игроков' : game.room.status === 'finished' ? 'Партия завершена' : game.you?.turn ? 'Ваш ход' : `${turnPlayer?.name || 'Соперник'} ходит`;
+    const hint = game.room.status === 'waiting' ? 'Создатель начнёт игру, когда подключится соперник' : game.room.status === 'finished' ? 'Можно сыграть новую партию или вернуться в лобби' : game.you?.role === 'defender' ? 'Выберите карту, чтобы отбиться' : defenderPlayer ? `${defenderPlayer.name} защищается` : 'Выберите карту для хода';
+    statusTitle.textContent = title;
+    statusHint.textContent = hint;
+    document.querySelector('#tableStatus').dataset.turn = String(Boolean(game.you?.turn));
+  }
+  const modeLabel = gameModeLabel(game.room);
   document.querySelector('#tableMode').textContent = `${modeLabel}${game.room.bet ? ` · Ставка ${chips(game.room.bet)}` : ''}`;
   document.querySelector('#roomCode').textContent = `КОД ${game.room.id}`;
 
@@ -1403,6 +1622,7 @@ function renderGame() {
     trumpSuit.textContent = game.trump || '';
     trumpSuit.classList.toggle('red', game.trump === '♥' || game.trump === '♦');
   }
+  document.querySelector('.table-emblem span').textContent = '♠';
   const deckBox = document.querySelector('#deckBox');
   const deckCard = deckBox.querySelector('.deck-back');
   const deckSource = roundEnded && motion ? deckCard.getBoundingClientRect() : null;
@@ -1416,6 +1636,15 @@ function renderGame() {
   mobileTrump.classList.toggle('red', game.trump === '♥' || game.trump === '♦');
   const table = renderTablePairs(game.table);
   const seatRoot = renderOpponentSeats(game);
+  if (roundEnded && motion && previous && game.you) {
+    const takenIds = previous.takePending ? previous.table.flatMap(row => [row.attack.id, row.defense?.id].filter(Boolean)) : [];
+    const added = game.hand.filter(card => !previous.hand.some(item => item.id === card.id) && !takenIds.includes(card.id));
+    state.pendingHandRoom = game.room.id;
+    state.pendingHandCards = new Set(added.map(card => card.id));
+  } else if (state.pendingHandRoom !== game.room.id) {
+    state.pendingHandRoom = game.room.id;
+    state.pendingHandCards = new Set();
+  }
   const handRoot = renderHand(game, previousHand, motion && !roundEnded && !dealing);
 
   fitHand();
@@ -1430,6 +1659,9 @@ function renderGame() {
     });
     if (dealing) animateDeal(game, deckCard.getBoundingClientRect(), handRoot, seatRoot);
     if (roundEnded) animateRoundEnd(previous, game, leavingNodes, deckSource, handRoot, seatRoot);
+  } else if (state.pendingHandCards.size) {
+    state.pendingHandCards.clear();
+    handRoot.querySelectorAll('.deal-pending').forEach(card => card.classList.remove('deal-pending'));
   }
   renderActions(game);
   if (cardDrag?.ghost) updateDragTarget(cardDrag.clientX, cardDrag.clientY);
@@ -1437,6 +1669,7 @@ function renderGame() {
 }
 
 function fitTable() {
+  syncTableMetrics();
   const row = document.querySelector('#tableCards');
   if (!row || !row.parentElement) return;
   const table = row.parentElement;
@@ -1460,7 +1693,9 @@ function fitTable() {
   const handTop = hand ? hand.getBoundingClientRect().top - tableTop : tableH;
   const seats = table.querySelector('.seats');
   const seatsBottom = seats && seats.children.length ? seats.getBoundingClientRect().bottom - tableTop : 0;
-  const availableHeight = Math.max(0, handTop - seatsBottom - gap * 2);
+  const status = table.querySelector('.table-status');
+  const statusBottom = seatsBottom ? seatsBottom + (status ? status.offsetHeight + 18 : 0) : 0;
+  const availableHeight = Math.max(0, handTop - statusBottom - gap * 2);
   const scale = Math.min(1, share * availableWidth / Math.max(1, row.offsetWidth), availableHeight / Math.max(1, row.offsetHeight));
   const zoom = scale < .999 ? scale.toFixed(3) : '';
   if (row.style.zoom !== zoom) row.style.zoom = zoom;
@@ -1472,46 +1707,94 @@ function fitTable() {
     row.style.left = `${center + correction}px`;
     bounds = row.getBoundingClientRect();
   }
-  const desiredCenter = tableTop + (seatsBottom + handTop) / 2;
+  const desiredCenter = tableTop + (statusBottom + handTop) / 2;
   const shift = Math.round(((bounds.top + bounds.bottom) / 2 - desiredCenter) / rowScale);
   row.style.setProperty('--cards-shift', shift ? `${shift}px` : '');
+}
+
+function clampNumber(value, min, max) {
+  return Math.min(max, Math.max(min, value));
 }
 
 function fitHand() {
   const hand = document.querySelector('#myHand');
   if (!hand) return;
   const cards = hand.querySelectorAll('.hand-card');
+  const uno = document.querySelector('#gameScreen')?.dataset.game === 'uno';
   const styles = getComputedStyle(hand);
   const padding = (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0);
-  const box = hand.parentElement ? hand.parentElement.clientWidth : hand.clientWidth;
+  const box = hand.clientWidth || (hand.parentElement ? hand.parentElement.clientWidth : 0);
   const available = Math.max(0, box - padding);
-  const cardWidth = cards.length ? parseFloat(getComputedStyle(cards[0]).width) || cards[0].offsetWidth : 0;
   const apply = (property, value) => {
     if (hand.style.getPropertyValue(property) !== value) hand.style.setProperty(property, value);
   };
-  if (cards.length < 2 || !cardWidth || !available) {
-    apply('--overlap', '');
+  if (!cards.length || !available) {
+    apply('--hand-w', '');
+    apply('--hand-h', '');
     apply('--hand-zoom', '');
+    apply('--overlap', '');
+    apply('--lift', '');
+    apply('--uno-w', '');
     return;
   }
   const count = cards.length;
-  const minStep = Math.max(24, Math.min(44, cardWidth * .33));
-  const scrolls = styles.overflowX === 'auto' || styles.overflowX === 'scroll';
-  const needed = (count * cardWidth - available) / (count - 1);
-  const mobileFan = !scrolls && matchMedia('(max-width: 420px)').matches;
-  const fanOverlap = Math.max(0, (count - 3) * cardWidth * .2);
-  const overlap = mobileFan
-    ? Math.min(cardWidth - minStep, fanOverlap)
-    : Math.max(0, Math.min(cardWidth - minStep, Math.round(Math.max(scrolls ? 0 : needed, cardWidth * (scrolls ? .24 : .1)))));
-  const total = cardWidth + (count - 1) * (cardWidth - overlap);
-  const zoom = !scrolls && total > available ? available / total : 1;
-  apply('--overlap', `${overlap}px`);
-  apply('--hand-zoom', zoom < .999 ? zoom.toFixed(3) : '');
+  const viewportWidth = window.innerWidth || document.documentElement?.clientWidth || 0;
+  const viewportHeight = window.innerHeight || document.documentElement?.clientHeight || 0;
+  const maxWidth = uno
+    ? clampNumber(Math.min(112, viewportWidth * .2, viewportHeight * .14), 52, 112)
+    : clampNumber(Math.min(136, viewportWidth * .185, viewportHeight * .16), 52, 136);
+  const heightRatio = uno ? 1.4 : 1.39;
+  const minStepRatio = uno ? .4 : .34;
+  const minWidth = uno ? 40 : 44;
+  let width = maxWidth;
+  let step = width * (uno ? .78 : .62);
+  if (count > 1) {
+    const minStep = Math.max(16, width * minStepRatio);
+    if (width + (count - 1) * step > available) {
+      step = Math.max(minStep, (available - width) / (count - 1));
+      if (width + (count - 1) * step > available) {
+        width = clampNumber(available / (1 + (count - 1) * minStepRatio), minWidth, maxWidth);
+        step = (available - width) / (count - 1);
+      }
+    }
+  }
+  if (count === 1) width = Math.min(width, Math.max(minWidth, available));
+  width = Math.floor(width);
+  if (uno) {
+    apply('--uno-w', `${width}px`);
+    apply('--hand-w', '');
+    apply('--hand-h', '');
+  } else {
+    apply('--hand-w', `${width}px`);
+    apply('--hand-h', `${Math.floor(width * heightRatio)}px`);
+    apply('--uno-w', '');
+  }
+  apply('--overlap', `${Math.round(width - step)}px`);
+  apply('--lift', `${Math.round(clampNumber(width * .16, 6, 22))}px`);
+}
+
+function syncTableMetrics() {
+  const table = document.querySelector('#gameScreen .table');
+  if (!table) return;
+  const rect = table.getBoundingClientRect();
+  const hand = table.querySelector('.my-hand');
+  if (hand) {
+    const top = hand.getBoundingClientRect().top;
+    const space = `${Math.round(Math.max(0, rect.bottom - top) + 14)}px`;
+    if (table.style.getPropertyValue('--hand-space') !== space) table.style.setProperty('--hand-space', space);
+  }
+  const seats = table.querySelector('.seats');
+  const status = table.querySelector('.table-status');
+  if (!seats || !status || !seats.children.length) return;
+  const border = table.clientTop;
+  const top = `${Math.round(seats.getBoundingClientRect().bottom - rect.top - border + 10 + status.offsetHeight / 2)}px`;
+  if (table.style.getPropertyValue('--status-top') !== top) table.style.setProperty('--status-top', top);
 }
 
 window.addEventListener('resize', () => {
   fitHand();
   fitTable();
+  syncTableMetrics();
 });
 
 function gameActionButtons(game, actionPending) {
@@ -1608,8 +1891,18 @@ async function act(action, cardId, targetCardId = null) {
   renderActions(state.game);
   document.querySelector('#gameScreen').setAttribute('aria-busy', 'true');
   try {
-    await api('/api/action', { clientId, action, cardId, targetCardId });
+    await api('/api/action', { clientId, action, ...(action === 'chooseColor' ? { color: cardId } : { cardId }), targetCardId });
+    clearTimeout(state.actionTimer);
+    state.actionTimer = setTimeout(() => {
+      if (!state.actionPending) return;
+      state.actionPending = false;
+      state.actionPendingSeq = 0;
+      renderActions(state.game);
+      document.querySelector('#gameScreen').setAttribute('aria-busy', 'false');
+      toast('Ждём обновления стола');
+    }, 2500);
   } catch (error) {
+    if (typeof clearTimeout === 'function') clearTimeout(state.actionTimer);
     state.actionPending = false;
     state.actionPendingSeq = 0;
     renderActions(state.game);
@@ -1696,6 +1989,15 @@ function pick(items) {
 }
 
 function ambientObjectHTML(width) {
+  if (document.body.dataset.game === 'uno') {
+    const colors = ['red', 'yellow', 'green', 'blue'];
+    const color = pick(colors);
+    const value = pick(['1', '4', '7', '+2', '↻']);
+    const roll = Math.random();
+    if (roll < .24) return `<span class="amb-chip amb-uno-chip amb-uno-chip--${color}" style="--w:${Math.round(width * .56)}px"></span>`;
+    if (roll < .48) return '<span class="amb-card amb-card--back amb-uno-back"><i>UNO</i></span>';
+    return unoCardHTML({ color, value }, { tag: 'span', className: 'amb-card amb-uno-ambient' });
+  }
   const suit = pick(SUIT_ORDER);
   const roll = Math.random();
   if (roll < .3) {
@@ -1709,7 +2011,9 @@ function ambientObjectHTML(width) {
 
 function ambientPropHTML(config, initial) {
   const cap = Math.max(72, Math.min(innerWidth * .3, config.width[1]));
-  const width = Math.round(randomBetween(Math.min(config.width[0], cap), Math.max(config.width[0], cap)));
+  let width = Math.round(randomBetween(Math.min(config.width[0], cap), Math.max(config.width[0], cap)));
+  const unoAmbient = document.body.dataset.game === 'uno';
+  if (unoAmbient) width = Math.round(width * .5);
   const duration = randomBetween(config.duration[0], config.duration[1]);
   const style = [
     `--w:${width}px`,
@@ -1752,6 +2056,7 @@ function startAmbient() {
 /* start */
 export async function startMain() {
   bindMainPage();
+  bindSound();
   bindNavigation();
   startAmbient();
   renderMasthead();
