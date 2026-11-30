@@ -1,34 +1,21 @@
 import { createApi, requestJSON } from './api.js';
-import { clubDate, clubMoment, generatePassword } from './shared.js';
-import { cardAriaLabel, cardBackHTML, cardCornersHTML, cardHTML, handCardHTML, unoCardHTML, unoHandCardHTML } from './card-markup.js';
+import {
+  AVATAR_TINTS, BET_OPTIONS, DECK_SIZES, EMPTY_ACCOUNT, INITIAL_HAND_SIZE, MAX_ROOM_PLAYERS,
+  MAX_TABLE_PAIRS, RANK_ORDER, ROOM_WATCH_TIMEOUT_MS, SEAT_SEQUENCE_WAIT_MS, SUIT_ORDER,
+  betLabel, chips, clubDate, clubMoment, esc, generatePassword, initials, loadProfile,
+  readCredentials, wordForm
+} from './shared.js';
+import { cardAriaLabel, cardBackHTML, cardCornersHTML, cardHTML, handCardHTML, unoCardAriaLabel, unoCardBackHTML, unoCardHTML, unoCardLabel, unoColorName, unoHandCardHTML } from './card-markup.js';
 import { gameDefinition, gameModeLabel, lobbyGameCatalog } from './games.js';
 import { audioState, playGameSound, setSoundEnabled, unlockAudio } from './sound.js';
-function readCredentials() {
-  try {
-    const clientId = sessionStorage.getItem('durak.client');
-    const token = sessionStorage.getItem('durak.token');
-    if (/^(discord|temp):[A-Za-z0-9_-]+$/.test(clientId || '') && /^[a-f0-9]{64}$/.test(token || '')) return { clientId, token };
-  } catch (error) {
-    return null;
-  }
-  return null;
-}
 
 let credentials = readCredentials();
 let clientId = credentials?.clientId || '';
 let sessionToken = credentials?.token || '';
 
-const RANK_ORDER = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'В', 'Д', 'К', 'Т'];
-const SUIT_ORDER = ['♠', '♥', '♦', '♣'];
-const AVATAR_TINTS = ['#dceadf', '#f0dfe2', '#f2e7ca', '#dbe7f1', '#e6e0f1', '#f6e2d6'];
-const MAX_ROOM_PLAYERS = 6;
-const MAX_TABLE_PAIRS = 6;
-const INITIAL_HAND_SIZE = 6;
-const DECK_SIZES = [36, 52];
-const SEAT_SEQUENCE_WAIT_MS = 400;
-const ROOM_WATCH_TIMEOUT_MS = 1500;
-const BET_OPTIONS = [0, 50, 100, 250, 500];
-const EMPTY_ACCOUNT = { balance: 0, games: 0, wins: 0, losses: 0 };
+const UNO_INITIAL_HAND_SIZE = 7;
+const UNO_COLOR_ORDER = ['red', 'yellow', 'green', 'blue'];
+const UNO_VALUE_ORDER = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'skip', 'reverse', 'draw-two', 'wild', 'wild-draw-four'];
 
 const state = {
   profile: loadProfile(),
@@ -68,45 +55,12 @@ function saveLobbyGame(id) {
   } catch (error) {}
 }
 
-function loadProfile() {
-  try {
-    const saved = JSON.parse(localStorage.getItem('durak.profile') || '{}');
-    return { name: saved.name || 'Игрок', tint: Number(saved.tint) || 0 };
-  } catch (error) {
-    return { name: 'Игрок', tint: 0 };
-  }
-}
-
 function saveProfile() {
   try {
     localStorage.setItem('durak.profile', JSON.stringify(state.profile));
   } catch (error) {
     /* сохранение недоступно — профиль останется на текущую сессию */
   }
-}
-
-function esc(value) {
-  return String(value).replace(/[&<>"']/g, symbol => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[symbol]));
-}
-
-function chips(value) {
-  return new Intl.NumberFormat('ru-RU').format(Number(value) || 0);
-}
-
-function betLabel(bet) {
-  return bet ? `${chips(bet)} фишек` : 'Без ставки';
-}
-
-function wordForm(count, forms) {
-  const rest10 = count % 10;
-  const rest100 = count % 100;
-  if (rest10 === 1 && rest100 !== 11) return forms[0];
-  if (rest10 >= 2 && rest10 <= 4 && (rest100 < 12 || rest100 > 14)) return forms[1];
-  return forms[2];
-}
-
-function initials(name) {
-  return String(name).trim().split(/\s+/).slice(0, 2).map(part => part[0] || '').join('').toUpperCase() || '?';
 }
 
 function tintOf(person) {
