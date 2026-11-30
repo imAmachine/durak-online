@@ -80,6 +80,8 @@ pub struct UnoState {
     pub draw_pending: u8,
     #[serde(default)]
     pub choose_color_pending: bool,
+    #[serde(default)]
+    pub drawn_card: Option<UnoCard>,
     pub winner_id: Option<String>,
 }
 
@@ -89,6 +91,7 @@ pub enum UnoAction {
     Draw,
     ChooseColor(UnoColor),
     CallUno,
+    Pass,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -109,6 +112,7 @@ pub enum UnoRuleError {
     DrawRequired,
     ChooseColorRequired,
     CannotChooseColor,
+    CannotPass,
     NothingToDraw,
     UnknownPlayer,
     InactivePlayer,
@@ -147,7 +151,7 @@ fn deck() -> Vec<UnoCard> {
 
 impl UnoState {
     pub fn new(ids: Vec<String>) -> Self {
-        Self { status: Status::Waiting, players: ids.into_iter().map(|id| UnoPlayer { id, hand: Vec::new(), left: false, called_uno: false }).collect(), deck: Vec::new(), discard: Vec::new(), current_color: None, current_player: None, direction: 1, draw_pending: 0, choose_color_pending: false, winner_id: None }
+        Self { status: Status::Waiting, players: ids.into_iter().map(|id| UnoPlayer { id, hand: Vec::new(), left: false, called_uno: false }).collect(), deck: Vec::new(), discard: Vec::new(), current_color: None, current_player: None, direction: 1, draw_pending: 0, choose_color_pending: false, drawn_card: None, winner_id: None }
     }
     pub fn start<R: UnoRandomSource>(&mut self, rng: &mut R) -> Result<UnoTransition, UnoRuleError> {
         if self.status == Status::Playing { return Err(UnoRuleError::AlreadyPlaying); }
@@ -160,17 +164,10 @@ impl UnoState {
         self.direction = 1;
         self.draw_pending = 0;
         self.choose_color_pending = false;
+        self.drawn_card = None;
+        self.current_color = None;
         for player in &mut self.players { player.hand.clear(); player.left = false; player.called_uno = false; }
         for _ in 0..7 { for player in &mut self.players { if let Some(card) = self.deck.pop() { player.hand.push(card); } } }
-        let first = loop {
-            let card = self.deck.pop().ok_or(UnoRuleError::NothingToDraw)?;
-            if card.color.is_some() && matches!(card.value, UnoValue::Number(_)) {
-                break card;
-            }
-            self.deck.insert(0, card);
-        };
-        self.current_color = first.color;
-        self.discard.push(first);
         self.status = Status::Playing;
         self.current_player = self.players.first().map(|player| player.id.clone());
         Ok(UnoTransition { state: self.clone(), event: "start".into() })
@@ -185,6 +182,13 @@ impl UnoState {
             if !matches!(command.action, UnoAction::ChooseColor(_)) { return Err(UnoRuleError::ChooseColorRequired); }
         } else if next.draw_pending > 0 && !matches!(command.action, UnoAction::Draw) {
             return Err(UnoRuleError::DrawRequired);
+        } else if let Some(drawn) = next.drawn_card {
+            let allowed = match command.action {
+                UnoAction::Play(card) => card.id() == drawn.id(),
+                UnoAction::Pass | UnoAction::CallUno => true,
+                _ => false,
+            };
+            if !allowed { return Err(UnoRuleError::CardNotPlayable); }
         }
         match command.action {
             UnoAction::Play(card) => next.play(index, card)?,
@@ -196,21 +200,51 @@ impl UnoState {
                 }
                 next.players[index].called_uno = true;
             }
+            UnoAction::Pass => next.pass()?,
         }
         Ok(UnoTransition { state: next, event: "action".into() })
     }
     fn playable(&self, card: UnoCard) -> bool {
+        if self.discard.is_empty() { return true; }
         let top = self.discard.last().copied();
         card.color.is_none() || card.color == self.current_color || Some(card.value) == top.map(|item| item.value)
     }
+    pub fn playable_cards(&self, player_id: &str) -> Vec<UnoCard> {
+        if self.status != Status::Playing || self.choose_color_pending || self.draw_pending > 0 { return Vec::new(); }
+        if self.current_player.as_deref() != Some(player_id) { return Vec::new(); }
+        let Some(player) = self.players.iter().find(|player| player.id == player_id && !player.left) else { return Vec::new(); };
+        let has_current_color = self.current_color.is_some() && player.hand.iter().any(|card| card.color == self.current_color);
+        let allowed = |card: &UnoCard| {
+            if card.value == UnoValue::WildDrawFour && has_current_color { return false; }
+            self.playable(*card)
+        };
+        match self.drawn_card {
+            Some(drawn) => player.hand.iter().filter(|card| card.id() == drawn.id() && allowed(card)).copied().collect(),
+            None => player.hand.iter().filter(|card| allowed(card)).copied().collect(),
+        }
+    }
+    pub fn can_pass(&self, player_id: &str) -> bool {
+        self.status == Status::Playing
+            && self.current_player.as_deref() == Some(player_id)
+            && !self.choose_color_pending
+            && self.draw_pending == 0
+            && self.drawn_card.is_some()
+    }
+    fn pass(&mut self) -> Result<(), UnoRuleError> {
+        if self.drawn_card.is_none() { return Err(UnoRuleError::CannotPass); }
+        self.drawn_card = None;
+        self.advance();
+        Ok(())
+    }
     fn play(&mut self, index: usize, card: UnoCard) -> Result<(), UnoRuleError> {
-        if card.value == UnoValue::WildDrawFour && self.players[index].hand.iter().any(|item| item.color == self.current_color) { return Err(UnoRuleError::CardNotPlayable); }
+        if card.value == UnoValue::WildDrawFour && self.current_color.is_some() && self.players[index].hand.iter().any(|item| item.color == self.current_color) { return Err(UnoRuleError::CardNotPlayable); }
         if !self.playable(card) { return Err(UnoRuleError::CardNotPlayable); }
         let hand_index = self.players[index].hand.iter().position(|item| item.id() == card.id()).ok_or(UnoRuleError::CardNotInHand)?;
         if self.players[index].hand.len() == 2 && !self.players[index].called_uno { return Err(UnoRuleError::UnoRequired); }
         self.players[index].hand.remove(hand_index);
         self.discard.push(card);
         self.current_color = card.color.or(self.current_color);
+        self.drawn_card = None;
         self.players[index].called_uno = false;
         if self.players[index].hand.is_empty() { self.winner_id = Some(self.players[index].id.clone()); self.status = Status::Finished; self.current_player = None; return Ok(()); }
         self.draw_pending = match card.value { UnoValue::DrawTwo => 2, UnoValue::WildDrawFour => 4, _ => 0 };
@@ -222,6 +256,8 @@ impl UnoState {
     }
     fn draw(&mut self, index: usize) -> Result<(), UnoRuleError> {
         let count = self.draw_pending.max(1);
+        let penalty = self.draw_pending > 0;
+        let mut drawn = None;
         for _ in 0..count {
             if self.deck.is_empty() {
                 let top = self.discard.pop().ok_or(UnoRuleError::NothingToDraw)?;
@@ -230,8 +266,15 @@ impl UnoState {
             }
             let card = self.deck.pop().ok_or(UnoRuleError::NothingToDraw)?;
             self.players[index].hand.push(card);
+            drawn = Some(card);
         }
         self.draw_pending = 0;
+        if !penalty {
+            if let Some(card) = drawn.filter(|card| self.playable(*card)) {
+                self.drawn_card = Some(card);
+                return Ok(());
+            }
+        }
         self.advance();
         Ok(())
     }

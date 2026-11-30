@@ -1,102 +1,212 @@
-use crate::{Lcg, UnoAction, UnoColor, UnoCommand, UnoRuleError, UnoState, UnoValue};
+use crate::{Status, UnoAction, UnoCard, UnoColor, UnoCommand, UnoRuleError, UnoState, UnoValue};
 
 fn started() -> UnoState {
     let mut game = UnoState::new(vec!["a".into(), "b".into()]);
-    game.start(&mut Lcg(7)).unwrap();
+    game.start(&mut crate::Lcg(7)).unwrap();
+    game
+}
+
+fn card(color: UnoColor, value: UnoValue) -> UnoCard {
+    UnoCard { color: Some(color), value }
+}
+
+fn wild(value: UnoValue) -> UnoCard {
+    UnoCard { color: None, value }
+}
+
+fn cmd(player: &str, action: UnoAction) -> UnoCommand {
+    UnoCommand {
+        player_id: player.into(),
+        action,
+    }
+}
+
+fn handmade(hand: Vec<UnoCard>, top: Option<UnoCard>) -> UnoState {
+    let mut game = UnoState::new(vec!["a".into(), "b".into()]);
+    game.status = Status::Playing;
+    game.current_player = Some("a".into());
+    game.players[0].hand = hand;
+    if let Some(top) = top {
+        game.current_color = top.color;
+        game.discard.push(top);
+    }
     game
 }
 
 #[test]
-fn starts_with_seven_cards_and_a_discard() {
+fn starts_with_seven_cards_and_an_empty_table() {
     let game = started();
     assert_eq!(game.players.iter().map(|p| p.hand.len()).sum::<usize>(), 14);
-    assert_eq!(game.discard.len(), 1);
-    assert_eq!(game.deck.len() + game.discard.len() + game.players.iter().map(|p| p.hand.len()).sum::<usize>(), 108);
+    assert!(game.discard.is_empty());
+    assert!(game.current_color.is_none());
+    assert_eq!(game.current_player.as_deref(), Some("a"));
+    assert_eq!(game.deck.len() + game.players.iter().map(|p| p.hand.len()).sum::<usize>(), 108);
+}
+
+#[test]
+fn first_card_opens_the_discard() {
+    let game = started();
+    let player = game.current_player.clone().unwrap();
+    let card = game.players[0]
+        .hand
+        .iter()
+        .copied()
+        .find(|card| matches!(card.value, UnoValue::Number(_)))
+        .unwrap();
+    let played = game.apply(cmd(&player, UnoAction::Play(card))).unwrap().state;
+    assert_eq!(played.discard.len(), 1);
+    assert_eq!(played.discard[0].id(), card.id());
+    assert_eq!(played.current_color, card.color.or(played.current_color));
+    assert_ne!(played.current_player.as_deref(), Some(player.as_str()));
 }
 
 #[test]
 fn wild_requires_color_before_the_next_turn() {
-    let mut game = started();
-    let player = game.current_player.clone().unwrap();
-    let wild = game.players.iter().find_map(|p| p.hand.iter().copied().find(|card| card.value == UnoValue::Wild));
-    if let Some(card) = wild {
-        game.players.iter_mut().find(|p| p.id == player).unwrap().hand.push(card);
-        let played = game.apply(UnoCommand { player_id: player.clone(), action: UnoAction::Play(card) });
-        assert!(played.is_ok());
-        let game = played.unwrap().state;
-        assert!(game.choose_color_pending);
-        assert_eq!(game.current_player.as_deref(), Some(player.as_str()));
-        assert_eq!(game.apply(UnoCommand { player_id: player.clone(), action: UnoAction::Draw }), Err(UnoRuleError::ChooseColorRequired));
-        let chosen = game.apply(UnoCommand { player_id: player, action: UnoAction::ChooseColor(UnoColor::Blue) }).unwrap().state;
-        assert!(!chosen.choose_color_pending);
-    }
+    let mut game = handmade(vec![wild(UnoValue::Wild), card(UnoColor::Red, UnoValue::Number(1))], None);
+    game.players[0].hand.push(card(UnoColor::Blue, UnoValue::Number(2)));
+    let played = game.apply(cmd("a", UnoAction::Play(wild(UnoValue::Wild)))).unwrap().state;
+    assert!(played.choose_color_pending);
+    assert_eq!(played.current_player.as_deref(), Some("a"));
+    assert_eq!(played.apply(cmd("a", UnoAction::Draw)), Err(UnoRuleError::ChooseColorRequired));
+    let chosen = played.apply(cmd("a", UnoAction::ChooseColor(UnoColor::Blue))).unwrap().state;
+    assert!(!chosen.choose_color_pending);
+    assert_eq!(chosen.current_color, Some(UnoColor::Blue));
+    assert_eq!(chosen.current_player.as_deref(), Some("b"));
 }
 
 #[test]
 fn playing_with_two_cards_requires_uno_call() {
-    let mut game = started();
-    let player = game.current_player.clone().unwrap();
-    let card = game.players.iter().find_map(|p| p.hand.iter().copied().find(|card| card.color == game.current_color && matches!(card.value, UnoValue::Number(_))));
-    if let Some(card) = card {
-        let hand = &mut game.players.iter_mut().find(|p| p.id == player).unwrap().hand;
-        hand.truncate(2);
-        hand[0] = card;
-        assert_eq!(game.apply(UnoCommand { player_id: player.clone(), action: UnoAction::Play(card) }), Err(UnoRuleError::UnoRequired));
-        game = game.apply(UnoCommand { player_id: player.clone(), action: UnoAction::CallUno }).unwrap().state;
-        let played = game.apply(UnoCommand { player_id: player, action: UnoAction::Play(card) });
-        assert!(played.is_ok(), "{played:?}");
-    }
+    let mut game = handmade(
+        vec![card(UnoColor::Red, UnoValue::Number(3)), card(UnoColor::Red, UnoValue::Number(5))],
+        Some(card(UnoColor::Red, UnoValue::Number(9))),
+    );
+    assert_eq!(
+        game.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(3))))),
+        Err(UnoRuleError::UnoRequired)
+    );
+    game = game.apply(cmd("a", UnoAction::CallUno)).unwrap().state;
+    let played = game.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(3)))));
+    assert!(played.is_ok(), "{played:?}");
+}
+
+#[test]
+fn drawing_a_playable_card_keeps_the_turn() {
+    let mut game = handmade(
+        vec![card(UnoColor::Blue, UnoValue::Number(1)), card(UnoColor::Blue, UnoValue::Number(2))],
+        Some(card(UnoColor::Red, UnoValue::Number(9))),
+    );
+    game.deck = vec![card(UnoColor::Red, UnoValue::Number(4))];
+    let drawn = game.apply(cmd("a", UnoAction::Draw)).unwrap().state;
+    assert_eq!(drawn.current_player.as_deref(), Some("a"));
+    assert_eq!(drawn.drawn_card.map(|card| card.id()), Some("red:4".into()));
+    assert!(drawn.can_pass("a"));
+    assert_eq!(drawn.players[0].hand.len(), 3);
+    assert_eq!(drawn.apply(cmd("a", UnoAction::Draw)), Err(UnoRuleError::CardNotPlayable));
+    assert_eq!(
+        drawn.apply(cmd("a", UnoAction::Play(card(UnoColor::Blue, UnoValue::Number(1))))),
+        Err(UnoRuleError::CardNotPlayable)
+    );
+    let played = drawn.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(4))))).unwrap().state;
+    assert_eq!(played.discard.last().map(|card| card.id()), Some("red:4".into()));
+    assert_eq!(played.current_player.as_deref(), Some("b"));
+    assert!(played.drawn_card.is_none());
+}
+
+#[test]
+fn drawn_playable_card_can_be_declined() {
+    let mut game = handmade(vec![], Some(card(UnoColor::Red, UnoValue::Number(9))));
+    game.deck = vec![card(UnoColor::Red, UnoValue::Number(2))];
+    let drawn = game.apply(cmd("a", UnoAction::Draw)).unwrap().state;
+    let passed = drawn.apply(cmd("a", UnoAction::Pass)).unwrap().state;
+    assert_eq!(passed.current_player.as_deref(), Some("b"));
+    assert!(passed.drawn_card.is_none());
+    assert_eq!(passed.players[0].hand.len(), 1);
+}
+
+#[test]
+fn drawing_an_unplayable_card_passes_the_turn() {
+    let mut game = handmade(vec![], Some(card(UnoColor::Red, UnoValue::Number(9))));
+    game.deck = vec![card(UnoColor::Green, UnoValue::Number(4))];
+    let drawn = game.apply(cmd("a", UnoAction::Draw)).unwrap().state;
+    assert_eq!(drawn.current_player.as_deref(), Some("b"));
+    assert!(drawn.drawn_card.is_none());
+    assert_eq!(drawn.players[0].hand.len(), 1);
+}
+
+#[test]
+fn pass_without_a_drawn_card_is_rejected() {
+    let game = handmade(vec![card(UnoColor::Red, UnoValue::Number(1))], Some(card(UnoColor::Blue, UnoValue::Number(9))));
+    assert_eq!(game.apply(cmd("a", UnoAction::Pass)), Err(UnoRuleError::CannotPass));
 }
 
 #[test]
 fn draw_two_requires_drawing_before_the_next_action() {
-    let mut game = started();
-    let player = game.current_player.clone().unwrap();
-    let card = game.players.iter().find_map(|p| p.hand.iter().copied().find(|card| card.color == game.current_color && card.value == UnoValue::DrawTwo));
-    if let Some(card) = card {
-        game.players.iter_mut().find(|p| p.id == player).unwrap().hand.push(card);
-        let game = game.apply(UnoCommand { player_id: player, action: UnoAction::Play(card) }).unwrap().state;
-        let next_player = game.current_player.clone().unwrap();
-        assert_eq!(game.apply(UnoCommand { player_id: next_player.clone(), action: UnoAction::CallUno }), Err(UnoRuleError::DrawRequired));
-        assert!(game.apply(UnoCommand { player_id: next_player, action: UnoAction::Draw }).is_ok());
-    }
+    let mut game = handmade(
+        vec![card(UnoColor::Red, UnoValue::DrawTwo), card(UnoColor::Red, UnoValue::Number(1)), card(UnoColor::Red, UnoValue::Number(3))],
+        Some(card(UnoColor::Red, UnoValue::Number(9))),
+    );
+    game.deck = vec![card(UnoColor::Green, UnoValue::Number(2)), card(UnoColor::Green, UnoValue::Number(3))];
+    let played = game.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::DrawTwo)))).unwrap().state;
+    assert_eq!(played.current_player.as_deref(), Some("b"));
+    assert_eq!(played.draw_pending, 2);
+    assert_eq!(played.apply(cmd("b", UnoAction::CallUno)), Err(UnoRuleError::DrawRequired));
+    assert_eq!(played.apply(cmd("b", UnoAction::Pass)), Err(UnoRuleError::DrawRequired));
+    let drawn = played.apply(cmd("b", UnoAction::Draw)).unwrap().state;
+    assert_eq!(drawn.current_player.as_deref(), Some("a"));
+    assert_eq!(drawn.players[1].hand.len(), 2);
 }
 
 #[test]
 fn wild_draw_four_still_allows_choosing_the_color() {
-    let mut game = started();
-    let player = game.current_player.clone().unwrap();
-    let card = game.players.iter().find_map(|p| p.hand.iter().copied().find(|card| card.value == UnoValue::WildDrawFour));
-    if let Some(card) = card {
-        let current = game.current_color;
-        let hand = &mut game.players.iter_mut().find(|p| p.id == player).unwrap().hand;
-        hand.retain(|item| item.color != current);
-        hand.push(card);
-        if hand.len() == 2 {
-            game = game.apply(UnoCommand { player_id: player.clone(), action: UnoAction::CallUno }).unwrap().state;
-        }
-        let played = game.apply(UnoCommand { player_id: player.clone(), action: UnoAction::Play(card) }).unwrap().state;
-        assert!(played.choose_color_pending);
-        assert_eq!(played.draw_pending, 4);
-        let chosen = played.apply(UnoCommand { player_id: player.clone(), action: UnoAction::ChooseColor(UnoColor::Green) }).unwrap().state;
-        assert!(!chosen.choose_color_pending);
-        assert_eq!(chosen.current_color, Some(UnoColor::Green));
-        assert_eq!(chosen.draw_pending, 4);
-        let next_player = chosen.current_player.clone().unwrap();
-        assert_ne!(next_player, player);
-        assert!(chosen.apply(UnoCommand { player_id: next_player.clone(), action: UnoAction::Play(card) }).is_err());
-        assert!(chosen.apply(UnoCommand { player_id: next_player, action: UnoAction::Draw }).is_ok());
-    }
+    let mut game = handmade(
+        vec![wild(UnoValue::WildDrawFour), card(UnoColor::Blue, UnoValue::Number(1))],
+        Some(card(UnoColor::Red, UnoValue::Number(9))),
+    );
+    game.deck = vec![card(UnoColor::Green, UnoValue::Number(2)), card(UnoColor::Green, UnoValue::Number(3)), card(UnoColor::Green, UnoValue::Number(4)), card(UnoColor::Green, UnoValue::Number(5))];
+    let played = game.apply(cmd("a", UnoAction::Play(wild(UnoValue::WildDrawFour))));
+    assert_eq!(played, Err(UnoRuleError::UnoRequired));
+    game = game.apply(cmd("a", UnoAction::CallUno)).unwrap().state;
+    let played = game.apply(cmd("a", UnoAction::Play(wild(UnoValue::WildDrawFour)))).unwrap().state;
+    assert!(played.choose_color_pending);
+    assert_eq!(played.draw_pending, 4);
+    let chosen = played.apply(cmd("a", UnoAction::ChooseColor(UnoColor::Green))).unwrap().state;
+    assert!(!chosen.choose_color_pending);
+    assert_eq!(chosen.current_color, Some(UnoColor::Green));
+    assert_eq!(chosen.draw_pending, 4);
+    assert_eq!(chosen.current_player.as_deref(), Some("b"));
+    assert_eq!(chosen.apply(cmd("b", UnoAction::Play(card(UnoColor::Green, UnoValue::Number(2))))), Err(UnoRuleError::DrawRequired));
+    assert!(chosen.apply(cmd("b", UnoAction::Draw)).is_ok());
 }
 
 #[test]
-fn draw_two_and_wild_draw_four_set_penalty() {
-    let mut game = started();
-    let player = game.current_player.clone().unwrap();
-    let card = game.players.iter().find_map(|p| p.hand.iter().copied().find(|card| matches!(card.value, UnoValue::DrawTwo | UnoValue::WildDrawFour)));
-    if let Some(card) = card {
-        game.players.iter_mut().find(|p| p.id == player).unwrap().hand.push(card);
-        let played = game.apply(UnoCommand { player_id: player, action: UnoAction::Play(card) }).unwrap().state;
-        assert!(played.draw_pending >= 2);
-    }
+fn playable_cards_follow_the_active_color() {
+    let mut game = handmade(
+        vec![
+            card(UnoColor::Blue, UnoValue::Number(1)),
+            card(UnoColor::Red, UnoValue::Number(4)),
+            card(UnoColor::Green, UnoValue::Skip),
+            wild(UnoValue::Wild),
+        ],
+        Some(card(UnoColor::Red, UnoValue::Skip)),
+    );
+    let mut ids: Vec<_> = game.playable_cards("a").into_iter().map(|card| card.id()).collect();
+    ids.sort();
+    assert_eq!(ids, vec!["green:skip", "red:4", "wild"]);
+    game.current_color = None;
+    game.discard.clear();
+    assert_eq!(game.playable_cards("a").len(), 4);
+}
+
+#[test]
+fn winner_is_only_declared_with_an_empty_hand() {
+    let mut game = UnoState::new(vec!["a".into(), "b".into()]);
+    game.status = Status::Playing;
+    game.current_player = Some("a".into());
+    game.discard.push(card(UnoColor::Red, UnoValue::Number(9)));
+    game.current_color = Some(UnoColor::Red);
+    game.players[0].hand = vec![card(UnoColor::Red, UnoValue::Number(4))];
+    let won = game.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(4))))).unwrap().state;
+    assert_eq!(won.winner_id.as_deref(), Some("a"));
+    assert_eq!(won.status, Status::Finished);
+    assert_eq!(won.current_player, None);
 }
