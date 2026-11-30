@@ -115,6 +115,18 @@ in `index.html`. Global mutable `state` object; server snapshots drive rendering
   so a reload reopens the last mode instead of defaulting to Durak. `selectLobbyGame()` is the
   only writer of the lobby marker (`#lobbyView.dataset.game`) and the hero copy; `renderGame()`
   only themes through `applyViewTheme()` and must not touch the lobby while it is hidden.
+- `setTableStatus()` is the only writer of the table plate (`#tableStatus`). The strong line is the
+  turn ("Ваш ход" / "X ходит") and it is bold and one size larger while it is the viewer's turn;
+  the second line repeats `room.message`, the action the server just reported ("Аня кладёт 7♠",
+  "Боря берёт 4 карты"). The plate replaced the old rule hints, so keep instructions out of it and
+  put feedback about what happened in. A changed line pops the plate.
+- Play feedback lives in shared helpers: `showSeatAction()` floats a chip with the last action over
+  the actor's seat, `trackTurn()` pulses the avatar of the player who just received the turn and
+  plays the `your-turn` cue for the viewer, and `nudgeHand()` lifts the now-playable hand cards.
+  UNO adds `syncUnoTint()` (the table washes in the current colour) and `flashUnoCall()` (a large
+  "UNO!" over the table when someone calls it). All of them respect reduced motion.
+- A rejoin must not rewrite history: `/api/join` only sets the "players ready" message while the
+  room is waiting, so reloading mid-game leaves the last action on the plate.
 - Hand cards sit in `.hand-slot` wrappers so the hover lift never moves the hover target:
   `.hand-slot:hover .hand-card` raises the card inside a box that stays put, which is what
   stopped the up/down flicker when the cursor rested on the lower part of a card. The row is
@@ -146,7 +158,9 @@ in `index.html`. Global mutable `state` object; server snapshots drive rendering
   lobby "Правила" button and the table button always show the rules of the visible game.
 - UNO cards come from `unoCardHTML()` / `unoCardFaceHTML()` in `card-markup.js`; the banner,
   the discard, the hand and the ambient props all use that one component, and only `--uno-w`
-  changes per context.
+  changes per context. The opponent fan shrinks the white oval on the card back so it stays
+  inside the small card, and the table emblem keeps the big "UNO" on `letter-spacing: 0` with the
+  "BOMZHCLUB" caption centred under the wordmark instead of the shared `.55em` offset.
 
 ### Rust MCP
 
@@ -297,7 +311,11 @@ way.
 
 The deck is a `.deck-stack` of card backs with the face-up trump card lying crosswise
 underneath, centered so its ends stick out evenly on both sides, and the count label centered
-beneath the stack. Table rows are `.pair` blocks where the defense card is offset down-right and
+beneath the stack. UNO hides the trump card but keeps the same layered `--depth` shadow stack
+(dark violet slabs), so the deck still reads as a pile; the count label follows the stack height.
+The UNO discard is a `.uno-discard` pile: the top card is rotated `-3deg` and the previous top
+lies underneath with only a small offset, so the pile reads as one stack instead of two cards
+knocked apart. Table rows are `.pair` blocks where the defense card is offset down-right and
 rotated slightly (`transform-origin: 0 0`) so the attack card's rank corner stays readable;
 each card renders rank corners top-left and bottom-right. Card faces come from
 `cardBodyHTML()` in `js/card-markup.js` (pip layouts for numeric ranks, framed courts, a single suit
@@ -355,6 +373,12 @@ UNO (`durak-engine/src/uno.rs`, `platform-api/src/game`):
   hand holds exactly two cards and the player has not called yet.
 - Wild Draw Four is rejected while the hand still holds the current colour; `Reverse` flips
   `direction`, `Skip` advances twice, and `draw` recycles the discard pile minus its top card.
+- `start()` deals seven cards and leaves the discard empty: the first player opens the pile with
+  any card, so `topCard` is null and `currentColor` is unset until that play. After a plain draw
+  the drawn card may be played or skipped (`pass`, `canPass`), which is the only time passing is
+  allowed.
+- `room.message` describes the move ("Аня кладёт зелёный стоп — следующий пропускает ход",
+  "Боря берёт 4 карты"); the table plate shows it as the action line.
 
 ## Gotchas
 
