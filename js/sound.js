@@ -80,5 +80,20 @@ export function playGameSound(action) {
     tone(392, .12, now + .06, .25);
   } else if (action === 'attack') {
     tone(205, .06, now, .5);
+  } else if (action === 'play') {
+    tone(232, .06, now, .45);
+    tone(310, .08, now + .045, .3);
+  } else if (action === 'draw') {
+    tone(175, .09, now, .35);
+  } else if (action === 'chooseColor') {
+    tone(330, .07, now, .35);
+    tone(440, .09, now + .06, .3);
+  } else if (action === 'callUno') {
+    tone(392, .07, now, .4);
+    tone(494, .07, now + .06, .4);
+    tone(587, .12, now + .12, .45);
+  } else if (action === 'your-turn') {
+    tone(392, .08, now, .3);
+    tone(523, .12, now + .07, .3);
   }
 }

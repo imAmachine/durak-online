@@ -31,6 +31,14 @@
   --page-glow-cool: rgba(70, 128, 96, .14);
   --surface-sheen: rgba(255, 255, 255, .025);
   --glass: rgba(8, 13, 10, .84);
+  --seat-chip: rgba(8, 34, 25, .92);
+  --seat-chip-line: rgba(233, 200, 143, .35);
+  --status-bg: rgba(8, 34, 25, .34);
+  --status-bg-active: rgba(27, 89, 67, .56);
+  --status-line: rgba(233, 200, 143, .18);
+  --status-line-active: rgba(233, 200, 143, .48);
+  --drop-zone-bg: rgba(8, 34, 25, .88);
+  --drop-zone-idle-bg: rgba(8, 34, 25, .26);
   --grain-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   --font-display: 'Cormorant Garamond', 'Iowan Old Style', Georgia, 'Times New Roman', serif;
   --font-sans: 'Manrope', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;

@@ -89,9 +89,10 @@
   .table { border-radius: 20px; }
   .table::after { inset: 12px; border-radius: 14px; }
   .table-emblem span { font-size: 170px; }
-  .table-status { top: var(--status-top, 46%); min-width: min(220px, 56vw); gap: 4px; padding: 8px 12px; border-radius: 12px; }
+  .table-status { top: var(--status-top, 46%); min-width: min(220px, 56vw); max-width: min(300px, 76vw); gap: 4px; padding: 8px 12px; border-radius: 12px; }
   .table-status strong { font-size: 11.5px; }
   .table-status span { font-size: 8.5px; }
+  .table-status[data-turn='true'] strong { font-size: 13px; }
   .deck { left: 3.2%; bottom: 26%; }
   .my-hand { bottom: 10px; padding-inline: 10px; }
   .hand-slot:hover .hand-card, .hand-card:focus-visible { transform: translateY(calc(var(--lift, 12px) * -1)); }
@@ -180,7 +181,7 @@
     letter-spacing: .1em;
     text-transform: uppercase;
   }
-  .mobile-deck-info span { display: inline-flex; align-items: baseline; gap: 5px; }
+  .mobile-deck-info > span { display: inline-flex; align-items: baseline; gap: 5px; }
   .mobile-deck-info b { color: var(--brass); font-size: 13px; letter-spacing: 0; }
   .mobile-deck-info .red { color: var(--red); }
 }

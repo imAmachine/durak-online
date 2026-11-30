@@ -52,7 +52,13 @@ const UNO_VALUES = { skip: '⊘', reverse: '⇄', 'draw-two': '+2', wild: 'W', '
 
 const UNO_COLORS = { red: 'красная', yellow: 'жёлтая', green: 'зелёная', blue: 'синяя' };
 
+const UNO_COLOR_NAMES = { red: 'красный', yellow: 'жёлтый', green: 'зелёный', blue: 'синий' };
+
 const UNO_WORD_VALUES = { skip: 'пропуск', reverse: 'разворот', 'draw-two': 'плюс две', wild: 'смена цвета', 'wild-draw-four': 'плюс четыре' };
+
+export function unoColorName(color) {
+  return UNO_COLOR_NAMES[color] || '';
+}
 
 export function unoCardLabel(card) {
   return UNO_VALUES[card.value] || card.value || card.id.split(':')[1] || card.id;
@@ -74,7 +80,11 @@ export function unoCardHTML(card, { tag = 'div', className = '', attrs = '' } = 
   return `<${tag} class="${classes}"${attrs}>${unoCardFaceHTML(card)}</${tag}>`;
 }
 
+export function unoCardBackHTML(extraClass = '') {
+  return `<span class="card-back uno-back${extraClass ? ` ${extraClass}` : ''}" aria-hidden="true"><i>UNO</i></span>`;
+}
+
 export function unoHandCardHTML(card, playable) {
-  const attrs = ` data-card="${esc(card.id)}" aria-label="Карта UNO ${esc(unoCardAriaLabel(card))}"${playable ? '' : ' disabled'}`;
+  const attrs = ` data-card="${esc(card.id)}" aria-label="Карта ${esc(unoCardAriaLabel(card))}"${playable ? '' : ' disabled'}`;
   return `<div class="hand-slot">${unoCardHTML(card, { tag: 'button', className: 'hand-card', attrs })}</div>`;
 }
