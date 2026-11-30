@@ -80,7 +80,7 @@ try {
   await Promise.all(credentials.map(open));
   const first = credentials[0];
   const second = credentials[1];
-  const created = await post('/api/rooms', { clientId: first.clientId, gameType: 'uno', mode: 'classic', deckSize: 0, bet: 0, name: 'Тест UNO' });
+  const created = await post('/api/rooms', { clientId: first.clientId, gameType: 'uno', mode: 'classic', deckSize: 0, bet: 100, name: 'Тест UNO' });
   if (created.status !== 201 || created.data.room.game !== 'uno') throw new Error('UNO room creation failed');
   const code = created.data.code;
   const joined = await post('/api/join', { clientId: second.clientId, roomId: code });
@@ -92,9 +92,13 @@ try {
   const secondState = states.get(second.clientId);
   if (firstState.hand.length !== 7 || secondState.hand.length !== 7) throw new Error('UNO dealing failed');
   if (JSON.stringify(firstState.hand) === JSON.stringify(secondState.hand)) throw new Error('UNO hand privacy failed');
+  if (firstState.topCard || secondState.topCard) throw new Error('UNO table must start empty');
+  if (typeof firstState.deck !== 'number' || firstState.deck !== secondState.deck) throw new Error('UNO deck count missing');
+  if (!Array.isArray(firstState.playableIds)) throw new Error('UNO playable cards missing');
   let wildChoiceSeen = false;
+  let drawnCardPlayed = false;
   for (let step = 0; step < 2000; step += 1) {
-    const current = [...states.values()].find(state => state?.currentPlayerId && state.currentPlayerId === state.you?.id && state.room.status === 'playing' && (state.canPlay || state.canDraw || state.canChooseColor || state.canCallUno));
+    const current = [...states.values()].find(state => state?.currentPlayerId && state.currentPlayerId === state.you?.id && state.room.status === 'playing' && (state.canPlay || state.canDraw || state.canChooseColor || state.canCallUno || state.canPass));
     if (!current) {
       if ([...states.values()].some(state => state?.room?.status === 'finished')) break;
       await new Promise(resolve => setTimeout(resolve, 30));
@@ -112,14 +116,28 @@ try {
       await act(account, { action: 'callUno' }, seq, current);
       continue;
     }
+    if (current.drawnCardId) {
+      const drawn = current.hand.find(card => card.id === current.drawnCardId);
+      if (drawn && current.canPlay) drawnCardPlayed = true;
+      await act(account, drawn && current.canPlay ? { action: 'play', cardId: drawn.id } : { action: 'pass' }, seq, current);
+      continue;
+    }
     const top = current.topCard;
     const hasCurrentColor = current.hand.some(card => card.color === current.currentColor);
-    const playable = current.canPlay ? current.hand.find(card => (card.color === null && (card.value !== 'wild-draw-four' || !hasCurrentColor)) || card.color === current.currentColor || card.value === top?.value) : null;
+    const playable = current.canPlay
+      ? (!top ? current.hand[0] : current.hand.find(card => (card.color === null && (card.value !== 'wild-draw-four' || !hasCurrentColor)) || card.color === current.currentColor || card.value === top.value))
+      : null;
     await act(account, playable ? { action: 'play', cardId: playable.id } : { action: 'draw' }, seq, current);
   }
   await waitFor(() => [...states.values()].some(state => state?.room?.status === 'finished'), 30000, 'завершение партии');
+  const finished = [...states.values()].find(state => state?.room?.status === 'finished');
+  if (!finished.finished?.winnerId || finished.finished.winnerId !== finished.winner) throw new Error('UNO winner is not reported');
+  if (finished.finished.winnerId !== finished.you?.id && finished.hand.length === 0) throw new Error('UNO winner detection is wrong');
+  const payouts = [...states.values()].map(state => Number(state.payout) || 0);
+  if (payouts.reduce((total, value) => total + value, 0) !== 0) throw new Error('UNO payouts do not balance');
   if (!wildChoiceSeen) console.log('UNO: партия завершена без Wild, выбор цвета не проверен этим seed');
-  console.log('UNO: создание, приватность рук, ход, добор и завершение проверены');
+  if (!drawnCardPlayed) console.log('UNO: взятая карта ни разу не подошла, ход после добора не проверен этим seed');
+  console.log('UNO: пустой стол на старте, приватность рук, добор с ходом, завершение и выплата проверены');
 } finally {
   for (const stream of streams) stream.destroy();
   await cleanup();

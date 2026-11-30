@@ -7,11 +7,7 @@ const cardMarkupSource = fs.readFileSync(new URL('../js/card-markup.js', import.
 const apiSource = fs.readFileSync(new URL('../js/api.js', import.meta.url), 'utf8').replace(/export (async )?function /g, '$1function ');
 const source = fs.readFileSync(new URL('../js/app-core.js', import.meta.url), 'utf8').replace(/import[^;]+;\n/g, '').replace(/export (async )?function /g, '$1function ');
 const adminSource = fs.readFileSync(new URL('../js/admin.js', import.meta.url), 'utf8')
-  .replace(/import \{ ADMIN_FILTERS, AVATAR_TINTS, esc, chips \} from '\.\/shared\.js';\n/, `const AVATAR_TINTS = ['#dceadf', '#f0dfe2', '#f2e7ca', '#dbe7f1', '#e6e0f1', '#f6e2d6'];
-const ADMIN_FILTERS = [['all', 'Все'], ['temp', 'Клубные'], ['discord', 'Discord'], ['legacy', 'Старые'], ['online', 'Онлайн']];
-function esc(value) { return String(value).replace(/[&<>"']/g, symbol => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[symbol])); }
-function chips(value) { return new Intl.NumberFormat('ru-RU').format(Number(value) || 0); }
-`)
+  .replace(/import \{[^}]*\} from '\.\/shared\.js';\n/, '')
   .replace(/import \{ createApi \} from '\.\/api\.js';\n/, '')
   .replace("const api = createApi(() => '');", "const adminRequest = createApi(() => '');")
   .replace(/\bapi\(/g, 'adminRequest(');
@@ -40,7 +36,10 @@ function loadClient(admin = false) {
     localStorage: { getItem: () => null },
     sessionStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
   });
-  const started = vm.runInContext(`${apiSource}\n${admin ? adminSource.replace(/export (async )?function /g, '$1function ') : `${cardMarkupSource}\n${source}`}\n${admin ? 'startAdmin();' : 'startMain();'}`, context, { filename: admin ? 'js/admin.js' : 'js/app-core.js' });
+  const bundle = admin
+    ? `${sharedSource}\n${apiSource}\n${adminSource.replace(/export (async )?function /g, '$1function ')}`
+    : `${sharedSource}\n${apiSource}\n${cardMarkupSource}\n${source}`;
+  const started = vm.runInContext(`${bundle}\n${admin ? 'startAdmin();' : 'startMain();'}`, context, { filename: admin ? 'js/admin.js' : 'js/app-core.js' });
   if (!admin) context.api = vm.runInContext('api', context);
   return { context, elements, started };
 }
@@ -340,10 +339,23 @@ const destinationCard = left => ({
 });
 context.document = {
   body: { appendChild() {} },
-  createElement: () => ({ classList: { add() {} }, setAttribute() {}, style: {}, animate: (frames, options) => {
-    flights.push([frames[2].translate, options.delay]);
-    return {};
-  } }),
+  createElement: () => {
+    const node = {
+      classList: { add() {} },
+      setAttribute() {},
+      style: { setProperty() {} },
+      animate: (frames, options) => {
+        flights.push([frames[2].translate, options.delay]);
+        return {};
+      },
+    };
+    return {
+      classList: { add() {} },
+      setAttribute() {},
+      style: {},
+      set innerHTML(value) { this.firstElementChild = value ? node : null; },
+    };
+  },
 };
 context.deal = {
   game: { players: [{ id: 'opponent' }, { id: 'me' }], you: { id: 'me' } },
