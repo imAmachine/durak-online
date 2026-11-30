@@ -160,7 +160,7 @@ async fn broadcast_lobby(state: &AppState, rooms: &HashMap<String, Room>) {
             .list_history(8)
             .unwrap_or_default()
             .into_iter()
-            .map(|h| json!({"room":h.room,"mode":h.mode,"at":h.at,"loser":h.loser,"bet":h.bet}))
+            .map(|h| json!({"room":h.room,"gameType":h.game_type,"mode":h.mode,"at":h.at,"loser":h.loser,"bet":h.bet}))
             .collect::<Vec<_>>()
     } else {
         Vec::new()

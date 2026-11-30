@@ -270,7 +270,9 @@ pub async fn join(
             }
         }
     }
-    r.message = "Игроки готовы. Создатель лобби может начать игру".into();
+    if !(r.state.status == durak_engine::Status::Playing || r.uno.as_ref().is_some_and(|game| game.status == durak_engine::Status::Playing)) {
+        r.message = "Игроки готовы. Создатель лобби может начать игру".into();
+    }
     let connected = state.clients.read().await.keys().cloned().collect();
     let out = json!({"room":room_summary(r,&next_accounts,&connected),"account":next_accounts.get(&id).map(|a|a.public(true))});
     if commit_room(

@@ -4,8 +4,9 @@ use super::{
     CommitMeta, SecureRandom,
 };
 use super::cards::uno_card;
+use super::cards::{uno_card_label, uno_color_label};
 use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
-use durak_engine::{Action, Command, DurakState, UnoAction, UnoCommand, UnoState, UnoColor};
+use durak_engine::{Action, Command, DurakState, UnoAction, UnoCommand, UnoState, UnoColor, UnoValue};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -124,12 +125,14 @@ pub async fn action(
             "play" => body.get("cardId").and_then(uno_card).map(UnoAction::Play),
             "draw" => Some(UnoAction::Draw),
             "callUno" => Some(UnoAction::CallUno),
+            "pass" => Some(UnoAction::Pass),
             "chooseColor" => body.get("color").and_then(Value::as_str).and_then(UnoColor::from_label).map(UnoAction::ChooseColor),
             _ => None,
         };
         let Some(action) = command else {
             return error(StatusCode::BAD_REQUEST, "Недопустимое действие UNO");
         };
+        let forced_draw = game.draw_pending;
         let transition = match game.apply(UnoCommand { player_id: id.clone(), action }) {
             Ok(transition) => transition,
             Err(rule) => {
@@ -140,6 +143,7 @@ pub async fn action(
                     durak_engine::UnoRuleError::UnoRequired => "Сначала объявите UNO",
                     durak_engine::UnoRuleError::ChooseColorRequired => "Сначала выберите цвет",
                     durak_engine::UnoRuleError::CannotChooseColor => "Нельзя выбрать цвет сейчас",
+                    durak_engine::UnoRuleError::CannotPass => "Пропускать нечего: сначала возьмите карту",
                     durak_engine::UnoRuleError::NothingToDraw => "Нечего брать из колоды",
                     durak_engine::UnoRuleError::InactivePlayer => "Игрок больше не участвует в партии",
                     _ => "Недопустимое действие UNO",
@@ -147,14 +151,44 @@ pub async fn action(
                 return error(StatusCode::BAD_REQUEST, message);
             }
         };
+        let actor_name = next_accounts
+            .get(&id)
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| id.clone());
+        let played_card = body.get("cardId").and_then(uno_card);
+        let picked_color = body.get("color").and_then(Value::as_str).and_then(UnoColor::from_label);
+        let drew_playable = transition.state.drawn_card.is_some();
         let winner = transition.state.winner_id.clone();
         next_room.uno = Some(transition.state);
+        next_room.message = match (winner.as_deref(), a) {
+            (Some(_), _) => format!("{actor_name} выигрывает UNO"),
+            (None, "play") => match played_card {
+                Some(card) => {
+                    let label = uno_card_label(card);
+                    match card.value {
+                        UnoValue::Skip => format!("{actor_name} кладёт {label} — следующий пропускает ход"),
+                        UnoValue::Reverse => format!("{actor_name} кладёт {label} — ход разворачивается"),
+                        UnoValue::DrawTwo => format!("{actor_name} кладёт {label} — следующий берёт две карты"),
+                        UnoValue::WildDrawFour => format!("{actor_name} кладёт {label} и меняет цвет"),
+                        _ => format!("{actor_name} кладёт {label}"),
+                    }
+                }
+                None => format!("{actor_name} кладёт карту"),
+            },
+            (None, "draw") if drew_playable => format!("{actor_name} берёт карту и может сыграть её"),
+            (None, "draw") if forced_draw > 1 => format!("{actor_name} берёт {forced_draw} карты"),
+            (None, "draw") => format!("{actor_name} берёт карту"),
+            (None, "chooseColor") => match picked_color {
+                Some(color) => format!("{actor_name} выбирает {} цвет", uno_color_label(color)),
+                None => format!("{actor_name} выбирает цвет"),
+            },
+            (None, "callUno") => format!("{actor_name} объявляет UNO!"),
+            (None, "pass") => format!("{actor_name} пропускает ход"),
+            (None, _) => next_room.message.clone(),
+        };
         if let Some(winner) = winner {
             next_room.state.status = durak_engine::Status::Finished;
             settle_uno(&mut next_accounts, &mut next_room, &winner);
-            next_room.message = next_accounts.get(&winner).map(|account| format!("{} выиграл UNO", account.name)).unwrap_or_else(|| "Партия UNO окончена".into());
-        } else {
-            next_room.message = "Ход UNO принят".into();
         }
     } else {
         let c = body.get("cardId").and_then(card);
@@ -206,7 +240,7 @@ pub async fn action(
             "attack" if next_room.state.table.len() > 1 => {
                 format!("{actor_name} подкидывает {}", card_text("cardId"))
             }
-            "attack" => format!("{actor_name} ходит {}", card_text("cardId")),
+            "attack" => format!("{actor_name} кладёт {}", card_text("cardId")),
             "defend" => format!("{actor_name} отбивает {}", card_text("cardId")),
             "transfer" => format!("{actor_name} переводит ход на {next_name}"),
             "take" => format!("{actor_name} забирает карты со стола"),

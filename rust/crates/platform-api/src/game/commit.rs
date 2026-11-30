@@ -89,7 +89,7 @@ pub(super) async fn commit_room(
         let history = if finished_status && !was_finished {
             let finished = r.state.finished.as_ref();
             let loser = if r.game == "uno" {
-                r.uno.as_ref().and_then(|game| game.winner_id.as_ref()).and_then(|id| after.get(id).map(|account| format!("Победитель: {}", account.name))).unwrap_or_else(|| "Партия UNO завершена".into())
+                r.uno.as_ref().and_then(|game| game.winner_id.as_ref()).and_then(|id| after.get(id).map(|account| account.name.clone())).unwrap_or_else(|| "Партия UNO завершена".into())
             } else {
                 match finished {
                 Some(f) if f.draw => "Ничья".to_owned(),

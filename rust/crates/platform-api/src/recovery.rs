@@ -94,9 +94,9 @@ impl AppState {
                 if !players.insert(player_id.clone()) || (!left && !seated.insert(player_id.clone())) {
                     return Err(invalid().into());
                 }
-                if !accounts.contains_key(&player_id) {
-                    let account = repository.load_account(&player_id)?.ok_or_else(invalid)?;
-                    accounts.insert(player_id, account);
+                if let std::collections::hash_map::Entry::Vacant(slot) = accounts.entry(player_id) {
+                    let account = repository.load_account(slot.key())?.ok_or_else(invalid)?;
+                    slot.insert(account);
                 }
             }
             if !players.is_empty() {

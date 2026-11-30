@@ -42,3 +42,27 @@ pub(super) fn uno_card(v: &Value) -> Option<UnoCard> {
 pub(super) fn uno_card_json(card: UnoCard) -> Value {
     json!({"id":card.id(),"color":card.color.map(UnoColor::label),"value":match card.value { UnoValue::Number(value) => value.to_string(), UnoValue::Skip => "skip".into(), UnoValue::Reverse => "reverse".into(), UnoValue::DrawTwo => "draw-two".into(), UnoValue::Wild => "wild".into(), UnoValue::WildDrawFour => "wild-draw-four".into() }})
 }
+
+pub(super) fn uno_color_label(color: UnoColor) -> &'static str {
+    match color {
+        UnoColor::Red => "красный",
+        UnoColor::Yellow => "жёлтый",
+        UnoColor::Green => "зелёный",
+        UnoColor::Blue => "синий",
+    }
+}
+
+pub(super) fn uno_card_label(card: UnoCard) -> String {
+    let value = match card.value {
+        UnoValue::Number(number) => number.to_string(),
+        UnoValue::Skip => "стоп".into(),
+        UnoValue::Reverse => "наоборот".into(),
+        UnoValue::DrawTwo => "+2".into(),
+        UnoValue::Wild => "смена цвета".into(),
+        UnoValue::WildDrawFour => "+4".into(),
+    };
+    match card.color {
+        Some(color) => format!("{} {value}", uno_color_label(color)),
+        None => value,
+    }
+}
