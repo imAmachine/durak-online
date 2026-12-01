@@ -11,8 +11,8 @@ fn record_room(
     data: &Value,
 ) {
     r.seq += 1;
-    let room_status = r.uno.as_ref().filter(|_| r.game == "uno").map(|game| status(game.status)).unwrap_or_else(|| status(r.state.status));
-    let turn_id = r.uno.as_ref().filter(|_| r.game == "uno").and_then(|game| game.current_player.clone()).or_else(|| r.state.turn_id.clone());
+    let room_status = status(r.status());
+    let turn_id = r.turn_id();
     let ev = json!({"seq":r.seq,"at":now(),"action":action,"actorId":if actor.is_empty(){None}else{Some(actor)},"actorName":accounts.get(actor).map(|a|a.name.as_str()).unwrap_or(""),"cardId":data.get("cardId"),"targetCardId":data.get("targetCardId"),"color":data.get("color"),"status":room_status,"turnId":turn_id,"attackerId":r.state.attacker_id,"defenderId":r.state.defender_id,"message":r.message});
     r.events.push(ev);
     if r.events.len() > EVENT_LIMIT {
@@ -85,7 +85,7 @@ pub(super) async fn commit_room(
             state_json: serde_json::to_string(r).map_err(|_| ())?,
             accounts: changes,
         };
-        let finished_status = r.uno.as_ref().filter(|_| r.game == "uno").is_some_and(|game| game.status == Status::Finished) || r.state.status == Status::Finished;
+        let finished_status = r.status() == Status::Finished;
         let history = if finished_status && !was_finished {
             let finished = r.state.finished.as_ref();
             let loser = if r.game == "uno" {
@@ -129,12 +129,7 @@ pub(super) async fn publish_room(state: &AppState, r: &Room) {
     let accounts = state.accounts.read().await;
     let clients = state.clients.read().await;
     let connected = clients.keys().cloned().collect();
-    let player_ids: Vec<_> = if r.game == "uno" {
-        r.uno.as_ref().map(|game| game.players.iter().filter(|p| !p.left).map(|p| p.id.clone()).collect()).unwrap_or_default()
-    } else {
-        r.state.players.iter().filter(|p| !p.left).map(|p| p.id.clone()).collect()
-    };
-    for player_id in player_ids {
+    for player_id in r.active_ids() {
         if let Some(c) = clients.get(&player_id) {
             c.send(axum::response::sse::Event::default().data(
                 json!({"type":"game","state":snapshot(r, &player_id, &accounts, &connected)}).to_string(),

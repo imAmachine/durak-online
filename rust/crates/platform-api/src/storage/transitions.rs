@@ -1,32 +1,7 @@
-use super::{
-    DurableTransition, FinishedGameHistory, GameEvent, LedgerEntry, MatchState, MatchWrite,
-    Optional, Repository, StorageError, StorageResult,
-};
+use super::{DurableTransition, FinishedGameHistory, Optional, Repository, StorageError, StorageResult};
 use rusqlite::{params, Transaction, TransactionBehavior};
 
 impl Repository {
-    /// Atomically persists the match snapshot, its event, and all wallet entries.
-    /// Repeating an identical event or operation is a no-op; reusing its key with
-    /// different data returns `IdempotencyConflict` and rolls back the whole batch.
-    pub fn save_match(&mut self, write: &MatchWrite) -> StorageResult<()> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        upsert_match(&tx, &write.state)?;
-        if let Some(event) = &write.event {
-            insert_event(&tx, event)?;
-        }
-        for entry in &write.ledger {
-            insert_ledger(&tx, entry)?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    pub fn commit_transition(&mut self, transition: &DurableTransition) -> StorageResult<()> {
-        self.commit_transition_with_history(transition, None)
-    }
-
     pub fn commit_transition_with_history(
         &mut self,
         transition: &DurableTransition,
@@ -136,58 +111,6 @@ impl Repository {
     }
 }
 
-fn upsert_match(tx: &Transaction<'_>, m: &MatchState) -> StorageResult<()> {
-    let existing: Option<(i64, String, String)> = tx
-        .query_row(
-            "SELECT seq, state_json, status FROM matches WHERE id=?1",
-            [&m.id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?;
-    if let Some((seq, state, status)) = existing {
-        if seq == m.seq && (state != m.state_json || status != m.status) {
-            return Err(StorageError::IdempotencyConflict {
-                kind: "match",
-                key: m.id.clone(),
-            });
-        }
-        if m.seq < seq {
-            return Err(StorageError::IdempotencyConflict {
-                kind: "match",
-                key: m.id.clone(),
-            });
-        }
-        tx.execute("UPDATE matches SET table_id=?2, game_type=?3, rules_version=?4, mode=?5, status=?6, state_json=?7, seq=?8, updated_at=?9, finished_at=?10 WHERE id=?1", params![m.id,m.table_id,m.game_type,m.rules_version,m.mode,m.status,m.state_json,m.seq,m.updated_at,m.finished_at])?;
-    } else {
-        tx.execute("INSERT INTO matches(id,table_id,game_type,rules_version,mode,status,state_json,seq,created_at,updated_at,finished_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)", params![m.id,m.table_id,m.game_type,m.rules_version,m.mode,m.status,m.state_json,m.seq,m.created_at,m.updated_at,m.finished_at])?;
-    }
-    Ok(())
-}
-
-fn insert_event(tx: &Transaction<'_>, e: &GameEvent) -> StorageResult<()> {
-    let existing: Option<(String, String, i64)> = tx
-        .query_row(
-            "SELECT id, public_json, created_at FROM game_events WHERE match_id=?1 AND seq=?2",
-            params![e.match_id, e.seq],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?;
-    if let Some((id, json, created_at)) = existing {
-        if id != e.id || json != e.public_json || created_at != e.created_at {
-            return Err(StorageError::IdempotencyConflict {
-                kind: "event",
-                key: format!("{}:{}", e.match_id, e.seq),
-            });
-        }
-        return Ok(());
-    }
-    tx.execute(
-        "INSERT INTO game_events(id,match_id,seq,public_json,created_at) VALUES (?1,?2,?3,?4,?5)",
-        params![e.id, e.match_id, e.seq, e.public_json, e.created_at],
-    )?;
-    Ok(())
-}
-
 fn insert_history(
     tx: &Transaction<'_>,
     game_id: &str,
@@ -224,29 +147,5 @@ fn insert_history(
         return Ok(());
     }
     tx.execute("INSERT INTO lobby_history(game_id,seq,room,game_type,mode,at,loser,bet) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)", params![game_id,seq,h.room,h.game_type,h.mode,h.at,h.loser,h.bet])?;
-    Ok(())
-}
-
-fn insert_ledger(tx: &Transaction<'_>, e: &LedgerEntry) -> StorageResult<()> {
-    let existing: Option<(String,String,Option<String>,String,i64,i64)> = tx.query_row("SELECT id,user_id,game_id,kind,amount,created_at FROM wallet_ledger WHERE operation_id=?1", [&e.operation_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional()?;
-    if let Some((id, user, game, kind, amount, created)) = existing {
-        if (id, user, game, kind, amount, created)
-            != (
-                e.id.clone(),
-                e.user_id.clone(),
-                e.game_id.clone(),
-                e.kind.clone(),
-                e.amount,
-                e.created_at,
-            )
-        {
-            return Err(StorageError::IdempotencyConflict {
-                kind: "ledger",
-                key: e.operation_id.clone(),
-            });
-        }
-        return Ok(());
-    }
-    tx.execute("INSERT INTO wallet_ledger(id,user_id,game_id,kind,amount,operation_id,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)", params![e.id,e.user_id,e.game_id,e.kind,e.amount,e.operation_id,e.created_at])?;
     Ok(())
 }

@@ -210,3 +210,39 @@ fn winner_is_only_declared_with_an_empty_hand() {
     assert_eq!(won.status, Status::Finished);
     assert_eq!(won.current_player, None);
 }
+
+#[test]
+fn reverse_turns_the_other_way_and_acts_as_skip_for_two_players() {
+    let mut duel = handmade(
+        vec![card(UnoColor::Red, UnoValue::Reverse), card(UnoColor::Red, UnoValue::Number(1)), card(UnoColor::Red, UnoValue::Number(3)), card(UnoColor::Red, UnoValue::Number(5))],
+        Some(card(UnoColor::Red, UnoValue::Number(9))),
+    );
+    let played = duel.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Reverse)))).unwrap().state;
+    assert_eq!(played.direction, -1);
+    assert_eq!(played.current_player.as_deref(), Some("a"));
+    duel = played;
+    assert!(duel.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(1))))).is_ok());
+
+    let mut table = UnoState::new(vec!["a".into(), "b".into(), "c".into()]);
+    table.status = Status::Playing;
+    table.current_player = Some("b".into());
+    table.players[1].hand = vec![card(UnoColor::Red, UnoValue::Reverse), card(UnoColor::Red, UnoValue::Number(1)), card(UnoColor::Red, UnoValue::Number(3))];
+    table.discard.push(card(UnoColor::Red, UnoValue::Number(9)));
+    table.current_color = Some(UnoColor::Red);
+    let played = table.apply(cmd("b", UnoAction::Play(card(UnoColor::Red, UnoValue::Reverse)))).unwrap().state;
+    assert_eq!(played.direction, -1);
+    assert_eq!(played.current_player.as_deref(), Some("a"));
+}
+
+#[test]
+fn skip_moves_the_turn_past_the_next_player() {
+    let mut table = UnoState::new(vec!["a".into(), "b".into(), "c".into()]);
+    table.status = Status::Playing;
+    table.current_player = Some("a".into());
+    table.players[0].hand = vec![card(UnoColor::Red, UnoValue::Skip), card(UnoColor::Red, UnoValue::Number(1)), card(UnoColor::Red, UnoValue::Number(3))];
+    table.discard.push(card(UnoColor::Red, UnoValue::Number(9)));
+    table.current_color = Some(UnoColor::Red);
+    let played = table.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Skip)))).unwrap().state;
+    assert_eq!(played.current_player.as_deref(), Some("c"));
+    assert_eq!(played.direction, 1);
+}

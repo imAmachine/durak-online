@@ -249,8 +249,9 @@ impl UnoState {
         if self.players[index].hand.is_empty() { self.winner_id = Some(self.players[index].id.clone()); self.status = Status::Finished; self.current_player = None; return Ok(()); }
         self.draw_pending = match card.value { UnoValue::DrawTwo => 2, UnoValue::WildDrawFour => 4, _ => 0 };
         self.choose_color_pending = matches!(card.value, UnoValue::Wild | UnoValue::WildDrawFour);
+        let two_players = self.players.len() == 2;
         if matches!(card.value, UnoValue::Reverse) { self.direction *= -1; }
-        if matches!(card.value, UnoValue::Skip) { self.advance(); }
+        if matches!(card.value, UnoValue::Skip) || matches!(card.value, UnoValue::Reverse) && two_players { self.advance(); }
         if !self.choose_color_pending { self.advance(); }
         Ok(())
     }

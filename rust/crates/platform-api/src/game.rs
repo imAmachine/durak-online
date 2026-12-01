@@ -117,6 +117,68 @@ pub struct Room {
     pub message: String,
 }
 
+impl Room {
+    pub fn is_uno(&self) -> bool {
+        self.game == "uno"
+    }
+    pub fn status(&self) -> durak_engine::Status {
+        self.uno
+            .as_ref()
+            .filter(|_| self.is_uno())
+            .map(|game| game.status)
+            .unwrap_or(self.state.status)
+    }
+    pub fn turn_id(&self) -> Option<String> {
+        self.uno
+            .as_ref()
+            .filter(|_| self.is_uno())
+            .and_then(|game| game.current_player.clone())
+            .or_else(|| self.state.turn_id.clone())
+    }
+    pub fn seats(&self) -> Vec<(String, bool, usize)> {
+        if let Some(game) = self.uno.as_ref().filter(|_| self.is_uno()) {
+            game.players
+                .iter()
+                .map(|player| (player.id.clone(), player.left, player.hand.len()))
+                .collect()
+        } else {
+            self.state
+                .players
+                .iter()
+                .map(|player| (player.id.clone(), player.left, player.hand.len()))
+                .collect()
+        }
+    }
+    pub fn ids(&self) -> Vec<String> {
+        self.seats().into_iter().map(|(id, _, _)| id).collect()
+    }
+    pub fn player_count(&self) -> usize {
+        self.seats().len()
+    }
+    pub fn active_ids(&self) -> Vec<String> {
+        self.seats()
+            .into_iter()
+            .filter(|(_, left, _)| !left)
+            .map(|(id, _, _)| id)
+            .collect()
+    }
+    pub fn online_ids(&self, connected: &HashSet<String>) -> Vec<String> {
+        self.seats()
+            .into_iter()
+            .filter(|(id, left, _)| !left && connected.contains(id))
+            .map(|(id, _, _)| id)
+            .collect()
+    }
+    pub fn has_active(&self, id: &str) -> bool {
+        self.seats()
+            .iter()
+            .any(|(player, left, _)| player == id && !left)
+    }
+    pub fn has_player(&self, id: &str) -> bool {
+        self.seats().iter().any(|(player, _, _)| player == id)
+    }
+}
+
 async fn auth(state: &AppState, body: &Value) -> Result<String, Box<axum::response::Response>> {
     let id = body.get("clientId").and_then(Value::as_str).unwrap_or("");
     let token = body.get("token").and_then(Value::as_str).unwrap_or("");
@@ -165,9 +227,16 @@ async fn broadcast_lobby(state: &AppState, rooms: &HashMap<String, Room>) {
     } else {
         Vec::new()
     };
-    let lobby = json!({"type":"lobby","online":clients.len(),"rooms":rooms.values().filter(|r| { let active = if r.game == "uno" { r.uno.as_ref().is_some_and(|game| game.status != durak_engine::Status::Finished && game.players.iter().any(|p| !p.left && connected.contains(&p.id))) } else { r.state.status != durak_engine::Status::Finished && r.state.players.iter().any(|p| !p.left && connected.contains(&p.id)) }; active }).map(|r| room_summary(r, &accounts, &connected)).collect::<Vec<_>>(),"history":history});
+    let visible: Vec<_> = rooms
+        .values()
+        .filter(|r| {
+            r.status() != durak_engine::Status::Finished && !r.online_ids(&connected).is_empty()
+        })
+        .map(|r| room_summary(r, &accounts, &connected))
+        .collect();
+    let lobby = json!({"type":"lobby","online":clients.len(),"rooms":visible,"history":history}).to_string();
     for client in clients.values() {
-        client.send(axum::response::sse::Event::default().data(lobby.to_string()));
+        client.send(axum::response::sse::Event::default().data(lobby.clone()));
     }
 }
 async fn push_account(state: &AppState, id: &str) {
@@ -183,7 +252,7 @@ async fn push_account(state: &AppState, id: &str) {
     }
 }
 pub(super) fn settle_uno(accounts: &mut HashMap<String, Account>, r: &mut Room, winner: &str) {
-    let player_ids: Vec<_> = r.uno.as_ref().map(|game| game.players.iter().map(|p| p.id.clone()).collect()).unwrap_or_default();
+    let player_ids = r.ids();
     r.payouts.clear();
     for player_id in &player_ids {
         if let Some(account) = accounts.get_mut(player_id) {
@@ -201,11 +270,7 @@ pub(super) fn settle_uno(accounts: &mut HashMap<String, Account>, r: &mut Room, 
 }
 
 fn settle(accounts: &mut HashMap<String, Account>, r: &mut Room, loser: Option<String>) {
-    let player_ids: Vec<_> = if r.game == "uno" {
-        r.uno.as_ref().map(|game| game.players.iter().map(|p| p.id.clone()).collect()).unwrap_or_default()
-    } else {
-        r.state.players.iter().map(|p| p.id.clone()).collect()
-    };
+    let player_ids = r.ids();
     let winners: Vec<_> = player_ids.iter().filter(|id| Some(*id) != loser.as_ref()).cloned().collect();
     r.payouts.clear();
     for player_id in &player_ids {
@@ -265,7 +330,7 @@ pub async fn watch(
         let rooms = state.rooms.read().await;
         let Some(r) = rooms
             .values()
-            .find(|r| r.state.players.iter().any(|p| p.id == id && !p.left) || r.uno.as_ref().is_some_and(|game| game.players.iter().any(|p| p.id == id && !p.left)))
+            .find(|r| r.has_active(&id))
         else {
             return Json(json!({"hit":false,"until":until,"since":since,"seq":0,"roomId":null,"events":[],"state":null})).into_response();
         };
@@ -335,17 +400,8 @@ async fn cleanup_rooms(state: &super::AppState) {
     let mut removed = Vec::new();
     let mut refunds = Vec::new();
     for (id, room) in rooms.iter() {
-        let (room_status, player_ids, has_connected) = if room.game == "uno" {
-            let game = room.uno.as_ref();
-            let status = game.map(|game| game.status).unwrap_or(room.state.status);
-            let players = game.map(|game| game.players.iter().map(|p| p.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
-            let connected = game.is_some_and(|game| game.players.iter().any(|p| !p.left && connected.contains(&p.id)));
-            (status, players, connected)
-        } else {
-            let players = room.state.players.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
-            let connected = room.state.players.iter().any(|p| !p.left && connected.contains(&p.id));
-            (room.state.status, players, connected)
-        };
+        let room_status = room.status();
+        let has_connected = !room.online_ids(&connected).is_empty();
         if has_connected {
             offline.remove(id);
             continue;
@@ -359,7 +415,7 @@ async fn cleanup_rooms(state: &super::AppState) {
         };
         if stale {
             if room_status == durak_engine::Status::Playing && room.pot > 0 {
-                refunds.push((room.pot, player_ids));
+                refunds.push((room.pot, room.ids()));
             }
             removed.push(id.clone());
         }
@@ -390,9 +446,12 @@ async fn cleanup_rooms(state: &super::AppState) {
     }
     if let Some(repository) = &state.repository {
         let mut repository = repository.lock().await;
-        for id in removed {
-            let _ = repository.delete_transition(&id);
+        for id in &removed {
+            let _ = repository.delete_transition(id);
         }
+    }
+    for id in &removed {
+        state.event_hub.forget(id).await;
     }
     if !connected.is_empty() {
         let rooms = state.rooms.read().await.clone();
@@ -402,10 +461,7 @@ async fn cleanup_rooms(state: &super::AppState) {
 
 pub async fn connected(state: &super::AppState, id: &str) {
     let mut rooms = state.rooms.write().await;
-    if let Some(r) = rooms
-        .values_mut()
-        .find(|r| r.state.players.iter().any(|p| p.id == id && !p.left) || r.uno.as_ref().is_some_and(|game| game.players.iter().any(|p| p.id == id && !p.left)))
-    {
+    if let Some(r) = rooms.values_mut().find(|r| r.has_active(id)) {
         broadcast(state, r, id, "connect", &json!({})).await;
     } else if let Some(c) = state.clients.read().await.get(id) {
         c.send(axum::response::sse::Event::default().data(json!({"type":"noroom"}).to_string()));
@@ -414,10 +470,7 @@ pub async fn connected(state: &super::AppState, id: &str) {
 }
 pub async fn disconnected(state: &AppState, id: &str) {
     let mut rooms = state.rooms.write().await;
-    if let Some(r) = rooms
-        .values_mut()
-        .find(|r| r.state.players.iter().any(|p| p.id == id && !p.left) || r.uno.as_ref().is_some_and(|game| game.players.iter().any(|p| p.id == id && !p.left)))
-    {
+    if let Some(r) = rooms.values_mut().find(|r| r.has_active(id)) {
         broadcast(state, r, id, "disconnect", &json!({})).await;
     }
     broadcast_lobby(state, &rooms).await;
@@ -425,14 +478,9 @@ pub async fn disconnected(state: &AppState, id: &str) {
 pub async fn api_status(state: &AppState) -> impl IntoResponse {
     let rooms = state.rooms.read().await;
     Json(
-        json!({"online":state.clients.read().await.len(),"clients":[],"rooms":rooms.values().map(|r| {
-            let (room_status, player_count) = if r.game == "uno" {
-                r.uno.as_ref().map(|game| (game.status, game.players.len())).unwrap_or((r.state.status, 0))
-            } else {
-                (r.state.status, r.state.players.len())
-            };
-            json!({"id":r.id,"game":r.game,"status":status(room_status),"bet":r.bet,"pot":r.pot,"players":player_count})
-        }).collect::<Vec<_>>()}) ,
+        json!({"online":state.clients.read().await.len(),"rooms":rooms.values().map(|r| {
+            json!({"id":r.id,"game":r.game,"status":status(r.status()),"bet":r.bet,"pot":r.pot,"players":r.player_count()})
+        }).collect::<Vec<_>>()}),
     )
 }
 

@@ -9,53 +9,19 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use ring::digest::{digest as ring_digest, SHA256};
 use serde::Deserialize;
 use serde_json::json;
+use super::throttle::Throttle;
 use std::{
-    collections::HashMap,
-    net::{IpAddr, SocketAddr},
+    net::SocketAddr,
     sync::Mutex,
     time::{Duration, Instant},
 };
-
-const RATE_WINDOW: Duration = Duration::from_secs(300);
-const RATE_LIMIT: usize = 10;
-const MAX_RATE_IPS: usize = 4096;
-
-#[derive(Default)]
-struct RateLimiter {
-    attempts: HashMap<IpAddr, Vec<Instant>>,
-}
-
-impl RateLimiter {
-    fn allow(&mut self, ip: IpAddr, now: Instant) -> bool {
-        let ip = match ip {
-            IpAddr::V6(ip) => ip
-                .to_ipv4_mapped()
-                .map(IpAddr::V4)
-                .unwrap_or(IpAddr::V6(ip)),
-            ip => ip,
-        };
-        self.attempts.retain(|_, attempts| {
-            attempts.retain(|at| now.saturating_duration_since(*at) < RATE_WINDOW);
-            !attempts.is_empty()
-        });
-        if !self.attempts.contains_key(&ip) && self.attempts.len() >= MAX_RATE_IPS {
-            return false;
-        }
-        let attempts = self.attempts.entry(ip).or_default();
-        if attempts.len() >= RATE_LIMIT {
-            return false;
-        }
-        attempts.push(now);
-        true
-    }
-}
 
 pub struct Config {
     client_id: String,
     client_secret: String,
     redirect_uri: String,
     http: reqwest::Client,
-    rate_limiter: Mutex<RateLimiter>,
+    rate_limiter: Mutex<Throttle>,
 }
 pub struct Pending {
     verifier: String,
@@ -96,7 +62,7 @@ impl Config {
             client_secret: secret,
             redirect_uri: redirect,
             http,
-            rate_limiter: Mutex::new(RateLimiter::default()),
+            rate_limiter: Mutex::new(Throttle::default()),
         }))
     }
 }
@@ -129,33 +95,6 @@ pub(crate) fn digest(s: &str) -> String {
 mod tests {
     use super::*;
     #[test]
-    fn rate_limit_is_per_ip_and_expires() {
-        let mut limiter = RateLimiter::default();
-        let now = Instant::now();
-        let ip = "192.0.2.1".parse().unwrap();
-        for _ in 0..RATE_LIMIT {
-            assert!(limiter.allow(ip, now));
-        }
-        assert!(!limiter.allow(ip, now));
-        assert!(!limiter.allow("::ffff:192.0.2.1".parse().unwrap(), now));
-        assert!(limiter.allow("192.0.2.2".parse().unwrap(), now));
-        assert!(limiter.allow(ip, now + RATE_WINDOW));
-    }
-
-    #[test]
-    fn rate_limit_storage_is_bounded_and_recovers() {
-        let mut limiter = RateLimiter::default();
-        let now = Instant::now();
-        for n in 0..MAX_RATE_IPS {
-            assert!(limiter.allow(IpAddr::V6((n as u128).into()), now));
-        }
-        let extra = IpAddr::V6((MAX_RATE_IPS as u128).into());
-        assert!(!limiter.allow(extra, now));
-        assert!(limiter.allow(extra, now + RATE_WINDOW));
-        assert_eq!(limiter.attempts.len(), 1);
-    }
-
-    #[test]
     fn generated_secrets_have_expected_encoding_and_are_distinct() {
         let a = random().unwrap();
         let b = random().unwrap();
@@ -181,7 +120,7 @@ pub async fn start(
     let allowed = config
         .rate_limiter
         .lock()
-        .map(|mut limiter| limiter.allow(peer.ip(), Instant::now()))
+        .map(|mut limiter| limiter.allow_ip(peer.ip(), Instant::now()))
         .unwrap_or(false);
     if !allowed {
         return error(StatusCode::TOO_MANY_REQUESTS, "Слишком много запросов");

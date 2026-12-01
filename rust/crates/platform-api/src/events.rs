@@ -90,6 +90,10 @@ impl EventHub {
         }
     }
 
+    pub async fn forget(&self, room_id: &str) {
+        self.rooms.write().await.remove(room_id);
+    }
+
     pub async fn wait_for_change(&self, room_id: &str, since: u64) -> (u64, Vec<EventRecord>) {
         let mut changes = {
             let mut rooms = self.rooms.write().await;

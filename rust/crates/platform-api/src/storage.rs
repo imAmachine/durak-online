@@ -11,45 +11,6 @@ mod reads;
 mod transitions;
 pub use migrations::{configure, open_and_migrate, run_migrations, AppliedMigration};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MatchState {
-    pub id: String,
-    pub table_id: String,
-    pub game_type: String,
-    pub rules_version: String,
-    pub mode: String,
-    pub status: String,
-    pub state_json: String,
-    pub seq: i64,
-    pub created_at: i64,
-    pub updated_at: i64,
-    pub finished_at: Option<i64>,
-}
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GameEvent {
-    pub id: String,
-    pub match_id: String,
-    pub seq: i64,
-    pub public_json: String,
-    pub created_at: i64,
-}
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LedgerEntry {
-    pub id: String,
-    pub user_id: String,
-    pub game_id: Option<String>,
-    pub kind: String,
-    pub amount: i64,
-    pub operation_id: String,
-    pub created_at: i64,
-}
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MatchWrite {
-    pub state: MatchState,
-    pub event: Option<GameEvent>,
-    pub ledger: Vec<LedgerEntry>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DurableAccount {
     pub id: String,
@@ -156,13 +117,6 @@ impl Repository {
         tx.commit()
     }
 
-    pub fn save_match_state(&mut self, state: &MatchState) -> StorageResult<()> {
-        self.save_match(&MatchWrite {
-            state: state.clone(),
-            event: None,
-            ledger: Vec::new(),
-        })
-    }
 }
 
 trait Optional<T> {

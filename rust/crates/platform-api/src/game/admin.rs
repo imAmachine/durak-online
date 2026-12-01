@@ -95,9 +95,8 @@ pub async fn admin(
             .await
             .iter()
             .filter_map(|(rid, room)| {
-                ((room.state.status == durak_engine::Status::Playing || room.uno.as_ref().is_some_and(|game| game.status == durak_engine::Status::Playing))
-                    && (room.state.players.iter().any(|p| p.id == id && !p.left) || room.uno.as_ref().is_some_and(|game| game.players.iter().any(|p| p.id == id && !p.left))))
-                .then_some(rid.clone())
+                (room.status() == durak_engine::Status::Playing && room.has_active(id))
+                    .then_some(rid.clone())
             })
             .collect();
         let finished_rooms: Vec<String> = state
@@ -106,17 +105,7 @@ pub async fn admin(
             .await
             .iter()
             .filter(|(_, room)| {
-                let playing = room.state.status == durak_engine::Status::Playing
-                    || room
-                        .uno
-                        .as_ref()
-                        .is_some_and(|game| game.status == durak_engine::Status::Playing);
-                !playing
-                    && (room.state.players.iter().any(|p| p.id == id)
-                        || room
-                            .uno
-                            .as_ref()
-                            .is_some_and(|game| game.players.iter().any(|p| p.id == id)))
+                room.status() != durak_engine::Status::Playing && room.has_player(id)
             })
             .map(|(rid, _)| rid.clone())
             .collect();

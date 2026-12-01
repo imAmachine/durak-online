@@ -37,7 +37,7 @@ pub async fn create(
     let mut rooms = state.rooms.write().await;
     if rooms
         .values()
-        .any(|r| r.state.players.iter().any(|p| p.id == id && !p.left) || r.uno.as_ref().is_some_and(|game| game.players.iter().any(|p| p.id == id && !p.left)))
+        .any(|r| r.has_active(&id))
     {
         return error(StatusCode::BAD_REQUEST, "Вы уже в лобби");
     };
@@ -178,15 +178,10 @@ pub async fn join(
     let prior = target.state.players.iter().position(|p| p.id == id);
     let uno_prior = target.uno.as_ref().and_then(|game| game.players.iter().position(|p| p.id == id));
     let existing = prior.is_some_and(|index| !target.state.players[index].left) || uno_prior.is_some_and(|index| target.uno.as_ref().is_some_and(|game| !game.players[index].left));
-    if (target.state.status == durak_engine::Status::Playing || target.uno.as_ref().is_some_and(|game| game.status == durak_engine::Status::Playing)) && !existing {
+    if target.status() == durak_engine::Status::Playing && !existing {
         return error(StatusCode::BAD_REQUEST, "Игра уже началась");
     };
-    let player_count = target
-        .uno
-        .as_ref()
-        .filter(|_| target.game == "uno")
-        .map(|game| game.players.len())
-        .unwrap_or_else(|| target.state.players.len());
+    let player_count = target.player_count();
     if prior.is_none() && player_count >= 6 {
         return error(StatusCode::BAD_REQUEST, "В лобби нет свободных мест");
     };
@@ -202,7 +197,7 @@ pub async fn join(
     };
     let previous = rooms
         .iter()
-        .find(|(key, r)| *key != &rid && (r.state.players.iter().any(|p| p.id == id && !p.left) || r.uno.as_ref().is_some_and(|game| game.players.iter().any(|p| p.id == id && !p.left))))
+        .find(|(key, r)| *key != &rid && (r.has_active(&id)))
         .map(|(key, _)| key.clone());
     if previous.is_some() {
         return error(StatusCode::BAD_REQUEST, "Сначала покиньте текущее лобби");
@@ -270,7 +265,7 @@ pub async fn join(
             }
         }
     }
-    if !(r.state.status == durak_engine::Status::Playing || r.uno.as_ref().is_some_and(|game| game.status == durak_engine::Status::Playing)) {
+    if r.status() != durak_engine::Status::Playing {
         r.message = "Игроки готовы. Создатель лобби может начать игру".into();
     }
     let connected = state.clients.read().await.keys().cloned().collect();

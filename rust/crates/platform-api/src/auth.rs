@@ -6,6 +6,7 @@ use axum::{
     Json,
 };
 use serde_json::json;
+use std::time::Instant;
 
 pub(super) async fn auth_providers() -> Json<serde_json::Value> {
     Json(json!({"providers": ["temporary"]}))
@@ -24,47 +25,68 @@ pub(super) async fn temp_login(
         .get("password")
         .and_then(|value| value.as_str())
         .unwrap_or("");
-    if name.is_empty() || name.chars().count() > 20 || password.len() < 4 || password.len() > 128 {
+    if name.is_empty() || name.chars().count() > 20 || !password::is_valid(password) {
         return error(
             StatusCode::BAD_REQUEST,
             "Укажите имя и пароль от 4 до 128 символов",
+        );
+    }
+    if !state
+        .throttle
+        .lock()
+        .map(|mut throttle| throttle.allow_login(name, Instant::now()))
+        .unwrap_or(false)
+    {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Слишком много попыток входа. Попробуйте позже",
         );
     }
     let repository = match &state.repository {
         Some(repository) => repository,
         None => return error(StatusCode::SERVICE_UNAVAILABLE, "Хранилище недоступно"),
     };
-    let matches = |account: &game::Account| {
-        account
-            .password_hash
-            .as_deref()
-            .is_some_and(|stored| password::verify(password, stored))
+    let by_name = |account: &game::Account| {
+        account.name.to_lowercase() == name.to_lowercase() && account.password_hash.is_some()
     };
-    let mut account = {
+    let mut candidates: Vec<game::Account> = {
         let accounts = state.accounts.read().await;
-        accounts
-            .values()
-            .find(|account| account.name.to_lowercase() == name.to_lowercase() && matches(account))
-            .cloned()
-            .map(|account| (account, false))
+        accounts.values().filter(|account| by_name(account)).cloned().collect()
     };
-    if account.is_none() {
-        let stored = repository.lock().await.list_accounts().unwrap_or_default();
-        account = stored
+    if candidates.is_empty() {
+        candidates = repository
+            .lock()
+            .await
+            .list_accounts()
+            .unwrap_or_default()
             .into_iter()
-            .find(|account| account.name.to_lowercase() == name.to_lowercase() && matches(account))
-            .map(|account| {
-                let upgrade =
-                    password::needs_upgrade(account.password_hash.as_deref().unwrap_or_default());
-                (account, upgrade)
-            });
+            .filter(by_name)
+            .collect();
     }
-    let Some((stored, upgrade)) = account else {
-        password::burn(password);
+    let secret = password.to_owned();
+    let probe = secret.clone();
+    let matched = tokio::task::spawn_blocking(move || {
+        candidates.into_iter().find(|account| {
+            account
+                .password_hash
+                .as_deref()
+                .is_some_and(|stored| password::verify(&probe, stored))
+        })
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(stored) = matched else {
+        let _ = tokio::task::spawn_blocking(move || password::burn(&secret)).await;
         return error(StatusCode::FORBIDDEN, "Неверное имя или пароль");
     };
-    let password_hash = if upgrade {
-        password::hash(password)
+    let password_hash = if password::needs_upgrade(stored.password_hash.as_deref().unwrap_or_default())
+    {
+        let secret = secret.clone();
+        match tokio::task::spawn_blocking(move || password::hash(&secret)).await {
+            Ok(hash) => hash,
+            Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "Хранилище недоступно"),
+        }
     } else {
         stored.password_hash.clone().unwrap_or_default()
     };
@@ -99,5 +121,8 @@ pub(super) async fn temp_login(
         .await
         .insert(account.id.clone(), token.clone());
     state.clients.write().await.remove(&account.id);
+    if let Ok(mut throttle) = state.throttle.lock() {
+        throttle.clear(name);
+    }
     Json(json!({"clientId": account.id, "token": token})).into_response()
 }

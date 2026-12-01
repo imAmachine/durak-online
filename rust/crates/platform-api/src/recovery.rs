@@ -26,19 +26,8 @@ impl AppState {
         let mut seated = std::collections::HashSet::new();
         for saved in repository.list_transition_snapshots()? {
             let room: game::Room = serde_json::from_str(&saved.state_json)?;
-            let active_players = if room.game == "uno" {
-                room.uno.as_ref().map(|game| game.players.iter().filter(|p| !p.left).map(|p| p.id.clone()).collect::<Vec<_>>()).unwrap_or_default()
-            } else {
-                room.state.players.iter().filter(|p| !p.left).map(|p| p.id.clone()).collect::<Vec<_>>()
-            };
-            let active_status = if room.game == "uno" {
-                room.uno.as_ref().map(|game| game.status).unwrap_or(room.state.status)
-            } else {
-                room.state.status
-            };
-            if active_status == durak_engine::Status::Playing {
-                for player_id in active_players {
-                    let player = player_id;
+            if room.status() == durak_engine::Status::Playing {
+                for player in room.active_ids() {
                     let linked: bool = if seeded_test_identity(&player) {
                         true
                     } else if player.starts_with("discord:") {
@@ -76,7 +65,7 @@ impl AppState {
                     .and_then(|s| s.as_u64())
                     != Some(room.seq)
                 || room.state.players.len() > 6
-                || room.game == "uno" && room.uno.as_ref().is_none_or(|game| game.players.len() > 6)
+                || room.is_uno() && room.uno.as_ref().is_none_or(|game| game.players.len() > 6)
                 || room.bet < 0
                 || room.pot < 0
                 || room.mode != room.state.mode
@@ -84,19 +73,20 @@ impl AppState {
             {
                 return Err(invalid().into());
             }
-            let saved_players = if room.game == "uno" {
-                room.uno.as_ref().map(|game| game.players.iter().map(|player| (player.id.clone(), player.left)).collect::<Vec<_>>()).unwrap_or_default()
-            } else {
-                room.state.players.iter().map(|player| (player.id.clone(), player.left)).collect::<Vec<_>>()
-            };
+            let saved_players = room.seats();
             let mut players = std::collections::HashSet::new();
-            for (player_id, left) in saved_players {
+            for (player_id, left, _) in saved_players {
                 if !players.insert(player_id.clone()) || (!left && !seated.insert(player_id.clone())) {
                     return Err(invalid().into());
                 }
                 if let std::collections::hash_map::Entry::Vacant(slot) = accounts.entry(player_id) {
-                    let account = repository.load_account(slot.key())?.ok_or_else(invalid)?;
-                    slot.insert(account);
+                    match repository.load_account(slot.key())? {
+                        Some(account) => {
+                            slot.insert(account);
+                        }
+                        None if left => {}
+                        None => return Err(invalid().into()),
+                    }
                 }
             }
             if !players.is_empty() {

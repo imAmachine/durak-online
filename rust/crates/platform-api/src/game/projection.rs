@@ -8,12 +8,15 @@ pub(super) fn room_summary(
     accounts: &HashMap<String, Account>,
     connected: &HashSet<String>,
 ) -> Value {
-    let players = if let Some(game) = r.uno.as_ref().filter(|_| r.game == "uno") {
-        game.players.iter().filter(|p| !p.left && connected.contains(&p.id)).map(|p| json!({"id":p.id,"name":accounts.get(&p.id).map(|a|a.name.clone()).unwrap_or_else(||p.id.clone()),"cards":p.hand.len(),"connected":true})).collect::<Vec<_>>()
-    } else {
-        r.state.players.iter().filter(|p| !p.left && connected.contains(&p.id)).map(|p| json!({"id":p.id,"name":accounts.get(&p.id).map(|a|a.name.clone()).unwrap_or_else(||p.id.clone()),"cards":p.hand.len(),"connected":true})).collect::<Vec<_>>()
-    };
-    let room_status = r.uno.as_ref().filter(|_| r.game == "uno").map(|game| status(game.status)).unwrap_or_else(|| status(r.state.status));
+    let players = r
+        .seats()
+        .into_iter()
+        .filter(|(id, left, _)| !left && connected.contains(id))
+        .map(|(id, _, cards)| {
+            json!({"id":id,"name":accounts.get(&id).map(|a|a.name.clone()).unwrap_or(id),"cards":cards,"connected":true})
+        })
+        .collect::<Vec<_>>();
+    let room_status = status(r.status());
     json!({"id":r.id,"name":r.name,"game":r.game,"mode":if r.mode==Mode::Transfer{"transfer"}else{"classic"},"deckSize":if r.game=="uno"{108}else{r.deck_size.card_count()},"bet":r.bet,"status":room_status,"host":accounts.get(&r.host).map(|a| a.name.clone()).unwrap_or_default(),"players":players,"seats":MAX_PLAYERS})
 }
 pub(super) fn status(s: durak_engine::Status) -> &'static str {
@@ -53,7 +56,7 @@ pub(super) fn snapshot(
     accounts: &std::collections::HashMap<String, Account>,
     connected: &std::collections::HashSet<String>,
 ) -> Value {
-    if r.game == "uno" {
+    if r.is_uno() {
         return uno_snapshot(r, id, accounts, connected);
     }
     let game = &r.state;

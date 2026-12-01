@@ -670,3 +670,94 @@ async fn draw_returns_stakes_and_records_zero_net_payouts() {
     assert_eq!(accounts["host"].balance, 1000);
     assert_eq!(accounts["guest"].balance, 1000);
 }
+
+fn uno_room(players: Vec<&str>, current: &str, bet: i64) -> Room {
+    let ids: Vec<String> = players.into_iter().map(str::to_owned).collect();
+    let mut game = UnoState::new(ids.clone());
+    game.status = durak_engine::Status::Playing;
+    game.current_player = Some(current.into());
+    Room {
+        id: "UNO".into(),
+        name: "test".into(),
+        game: "uno".into(),
+        mode: Mode::Classic,
+        deck_size: DeckSize::ThirtySix,
+        bet,
+        host: "a".into(),
+        state: DurakState::new(ids, Mode::Classic, DeckSize::ThirtySix),
+        uno: Some(game),
+        seq: 0,
+        events: vec![],
+        pot: bet * 3,
+        payouts: HashMap::new(),
+        message: String::new(),
+    }
+}
+
+#[tokio::test]
+async fn admin_delete_finishes_uno_instead_of_leaving_a_stuck_table() {
+    let state = AppState::default();
+    let mut rooms = HashMap::from([("UNO".into(), uno_room(vec!["a", "b", "c"], "c", 100))]);
+    for id in ["a", "b", "c"] {
+        let mut account = Account::new(id, id);
+        account.balance = 900;
+        state.accounts.write().await.insert(id.into(), account);
+    }
+    leave_inner(&state, &mut rooms, "UNO", "c", true)
+        .await
+        .unwrap();
+    let room = &rooms["UNO"];
+    assert_eq!(room.status(), durak_engine::Status::Finished);
+    assert_eq!(
+        room.uno.as_ref().unwrap().current_player.as_deref(),
+        None
+    );
+    assert_eq!(room.active_ids(), vec!["a".to_string(), "b".to_string()]);
+    assert_eq!(room.pot, 0);
+    let accounts = state.accounts.read().await;
+    assert_eq!(accounts["a"].balance, 1050);
+    assert_eq!(accounts["b"].balance, 1050);
+    assert_eq!(room.payouts.get("c"), Some(&-100));
+    assert_eq!(accounts["c"].losses, 1);
+}
+
+#[tokio::test]
+async fn admin_delete_cancels_a_uno_duel_and_refunds_the_stake() {
+    let state = AppState::default();
+    let mut rooms = HashMap::from([("UNO".into(), uno_room(vec!["a", "b"], "a", 100))]);
+    for id in ["a", "b"] {
+        let mut account = Account::new(id, id);
+        account.balance = 900;
+        state.accounts.write().await.insert(id.into(), account);
+    }
+    leave_inner(&state, &mut rooms, "UNO", "a", true)
+        .await
+        .unwrap();
+    let room = &rooms["UNO"];
+    assert_eq!(room.status(), durak_engine::Status::Waiting);
+    assert_eq!(room.ids(), vec!["b".to_string()]);
+    assert_eq!(room.host, "b");
+    assert_eq!(room.pot, 0);
+    let accounts = state.accounts.read().await;
+    assert_eq!(accounts["b"].balance, 1000);
+    assert_eq!(accounts["a"].balance, 900);
+}
+
+#[tokio::test]
+async fn leaving_host_hands_the_uno_table_to_a_remaining_player() {
+    let state = AppState::default();
+    let mut rooms = HashMap::from([("UNO".into(), uno_room(vec!["a", "b", "c"], "a", 0))]);
+    for id in ["a", "b", "c"] {
+        state
+            .accounts
+            .write()
+            .await
+            .insert(id.into(), Account::new(id, id));
+    }
+    leave_inner(&state, &mut rooms, "UNO", "a", false)
+        .await
+        .unwrap();
+    let room = &rooms["UNO"];
+    assert_eq!(room.host, "b");
+    assert_eq!(room.status(), durak_engine::Status::Finished);
+}

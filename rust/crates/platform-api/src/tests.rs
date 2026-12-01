@@ -275,7 +275,8 @@ async fn admin_creates_rotates_and_deletes_temporary_accounts() {
     )
     .await;
     assert_eq!(left["ok"], true);
-    let saved_after = state
+    assert!(state.rooms.read().await.values().all(|room| room.id != code));
+    assert!(state
         .repository
         .as_ref()
         .unwrap()
@@ -283,8 +284,7 @@ async fn admin_creates_rotates_and_deletes_temporary_accounts() {
         .await
         .load_transition_state(code)
         .unwrap()
-        .unwrap();
-    assert_eq!(saved_after.0, saved.0 + 1);
+        .is_none());
     let rejected = app
         .clone()
         .oneshot(
@@ -979,7 +979,7 @@ async fn unlinked_active_room_fails_closed_at_startup_without_deleting_rows() {
         state_json: serde_json::to_string(&room).unwrap(),
         accounts: vec![],
     };
-    repo.commit_transition(&transition).unwrap();
+    repo.commit_transition_with_history(&transition, None).unwrap();
     let result = AppState::with_repository(repo);
     assert!(result.is_err());
 }
@@ -995,4 +995,59 @@ async fn invalid_events_credentials_are_rejected() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn restart_survives_a_departed_player_whose_account_was_deleted() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("deleted-seat.sqlite");
+    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
+    let state =
+        AppState::with_repository(storage::Repository::open(&path, &migrations).unwrap()).unwrap();
+    let app = router_with_state(state.clone());
+    let host = open_events(&app, "host").await;
+    let guest = open_events(&app, "guest").await;
+    let token = "a".repeat(64);
+    let created = post(
+        &app,
+        "/api/rooms",
+        json!({"clientId":"host","token":token,"name":"Стол"}),
+    )
+    .await;
+    let code = created["code"].as_str().unwrap().to_owned();
+    post(
+        &app,
+        "/api/join",
+        json!({"clientId":"guest","token":token,"roomId":code}),
+    )
+    .await;
+    let started = post(
+        &app,
+        "/api/action",
+        json!({"clientId":"host","token":token,"action":"start"}),
+    )
+    .await;
+    assert_eq!(started["ok"], true);
+    let guest_left = post(&app, "/api/leave", json!({"clientId":"guest","token":token})).await;
+    assert_eq!(guest_left["ok"], true);
+    let live_rooms = std::collections::HashSet::from([code.clone()]);
+    assert!(
+        state
+            .repository
+            .as_ref()
+            .unwrap()
+            .lock()
+            .await
+            .delete_account("guest", &live_rooms)
+            .is_ok()
+    );
+    state.accounts.write().await.remove("guest");
+    drop(app);
+    drop(host);
+    drop(guest);
+    drop(state);
+    let restored =
+        AppState::with_repository(storage::Repository::open(&path, &migrations).unwrap()).unwrap();
+    assert!(restored.rooms.read().await.contains_key(&code));
+    assert!(!restored.accounts.read().await.contains_key("guest"));
 }

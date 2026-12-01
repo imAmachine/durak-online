@@ -4,40 +4,6 @@ use tempfile::tempdir;
 fn migrations() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../migrations")
 }
-fn setup() -> (Repository, tempfile::TempDir) {
-    let d = tempdir().unwrap();
-    let mut c = Connection::open(d.path().join("db.sqlite")).unwrap();
-    configure(&c).unwrap();
-    run_migrations(&mut c, migrations()).unwrap();
-    c.execute("INSERT INTO users(id,created_at) VALUES ('u',1)", [])
-        .unwrap();
-    c.execute("INSERT INTO tables(id,owner_user_id,room_code,mode,status,created_at,updated_at) VALUES ('t','u','ROOM','classic','playing',1,1)",[]).unwrap();
-    (Repository::new(c).unwrap(), d)
-}
-fn state() -> MatchState {
-    MatchState {
-        id: "m".into(),
-        table_id: "t".into(),
-        game_type: "durak".into(),
-        rules_version: "1".into(),
-        mode: "classic".into(),
-        status: "active".into(),
-        state_json: r#"{"turn":1}"#.into(),
-        seq: 1,
-        created_at: 1,
-        updated_at: 1,
-        finished_at: None,
-    }
-}
-fn event() -> GameEvent {
-    GameEvent {
-        id: "e".into(),
-        match_id: "m".into(),
-        seq: 1,
-        public_json: r#"{"action":"start"}"#.into(),
-        created_at: 1,
-    }
-}
 #[test]
 fn durable_transition_is_atomic_idempotent_and_survives_reopen() {
     let dir = tempdir().unwrap();
@@ -65,7 +31,7 @@ fn durable_transition_is_atomic_idempotent_and_survives_reopen() {
         state_json: "waiting".into(),
         accounts: vec![],
     };
-    repo.commit_transition(&first).unwrap();
+    repo.commit_transition_with_history(&first, None).unwrap();
     let next = DurableTransition {
         game_id: "game".into(),
         expected_seq: Some(0),
@@ -76,17 +42,17 @@ fn durable_transition_is_atomic_idempotent_and_survives_reopen() {
             after: after.clone(),
         }],
     };
-    repo.commit_transition(&next).unwrap();
-    repo.commit_transition(&next).unwrap();
+    repo.commit_transition_with_history(&next, None).unwrap();
+    repo.commit_transition_with_history(&next, None).unwrap();
     let mut conflict = next.clone();
     conflict.state_json = "different".into();
-    assert!(repo.commit_transition(&conflict).is_err());
+    assert!(repo.commit_transition_with_history(&conflict, None).is_err());
     let mut invalid = next.clone();
     invalid.expected_seq = Some(1);
     invalid.seq = 2;
     invalid.accounts[0].before = Some(after.clone());
     invalid.accounts[0].after.balance = -1;
-    assert!(repo.commit_transition(&invalid).is_err());
+    assert!(repo.commit_transition_with_history(&invalid, None).is_err());
     assert_eq!(
         repo.load_transition_state("game").unwrap(),
         Some((1, "playing".into()))
@@ -212,13 +178,13 @@ fn transition_snapshots_list_latest_states_after_reopen() {
         ("a", None, 0, "{\"status\":\"waiting\"}"),
         ("z", Some(0), 1, "{\"status\":\"playing\"}"),
     ] {
-        repo.commit_transition(&DurableTransition {
+        repo.commit_transition_with_history(&DurableTransition {
             game_id: game_id.into(),
             expected_seq,
             seq,
             state_json: state_json.into(),
             accounts: vec![],
-        })
+        }, None)
         .unwrap();
     }
     drop(repo);
@@ -406,54 +372,6 @@ fn configures_wal_foreign_keys_and_busy_timeout() {
         c.query_row("PRAGMA busy_timeout", [], |r| r.get::<_, i64>(0))
             .unwrap(),
         5000
-    );
-}
-#[test]
-fn saves_bundle_atomically_and_replays_idempotently() {
-    let (mut r, _) = setup();
-    let w = MatchWrite {
-        state: state(),
-        event: Some(event()),
-        ledger: vec![],
-    };
-    r.save_match(&w).unwrap();
-    r.save_match(&w).unwrap();
-    assert_eq!(
-        r.connection()
-            .query_row("SELECT COUNT(*) FROM game_events", [], |x| x
-                .get::<_, i64>(0))
-            .unwrap(),
-        1
-    );
-}
-#[test]
-fn conflicting_event_rolls_back_match_update() {
-    let (mut r, _) = setup();
-    let w = MatchWrite {
-        state: state(),
-        event: Some(event()),
-        ledger: vec![],
-    };
-    r.save_match(&w).unwrap();
-    let mut changed = state();
-    changed.seq = 2;
-    changed.state_json = "changed".into();
-    let mut bad = event();
-    bad.public_json = "different".into();
-    assert!(matches!(
-        r.save_match(&MatchWrite {
-            state: changed,
-            event: Some(bad),
-            ledger: vec![]
-        }),
-        Err(StorageError::IdempotencyConflict { kind: "event", .. })
-    ));
-    assert_eq!(
-        r.connection()
-            .query_row("SELECT seq FROM matches WHERE id='m'", [], |x| x
-                .get::<_, i64>(0))
-            .unwrap(),
-        1
     );
 }
 #[test]

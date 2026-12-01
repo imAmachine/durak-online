@@ -37,7 +37,7 @@ pub async fn profile(
     let out = json!({"ok":true,"name":account.name,"account":account.public(true)});
     if let Some(r) = rooms
         .values_mut()
-        .find(|r| r.state.players.iter().any(|p| p.id == id && !p.left) || r.uno.as_ref().is_some_and(|game| game.players.iter().any(|p| p.id == id && !p.left)))
+        .find(|r| r.has_active(&id))
     {
         let mut next_room = r.clone();
         if commit_room(
@@ -76,7 +76,7 @@ pub async fn profile(
     push_account(&state, &id).await;
     if let Some(r) = rooms
         .values()
-        .find(|r| r.state.players.iter().any(|p| p.id == id && !p.left) || r.uno.as_ref().is_some_and(|game| game.players.iter().any(|p| p.id == id && !p.left)))
+        .find(|r| r.has_active(&id))
     {
         publish_room(&state, r).await;
     }
@@ -103,8 +103,7 @@ pub async fn player_profile(
     };
     let rooms = state.rooms.read().await;
     let can_view = rooms.get(room_id).is_some_and(|room| {
-        (room.state.players.iter().any(|player| player.id == id && !player.left) || room.uno.as_ref().is_some_and(|game| game.players.iter().any(|player| player.id == id && !player.left)))
-            && (room.state.players.iter().any(|player| player.id == player_id) || room.uno.as_ref().is_some_and(|game| game.players.iter().any(|player| player.id == player_id)))
+        room.has_active(&id) && room.has_player(player_id)
     });
     if !can_view {
         return error(StatusCode::NOT_FOUND, "Игрок за этим столом не найден");

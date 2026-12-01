@@ -63,7 +63,7 @@ pub async fn action(
     let mut rooms = state.rooms.write().await;
     let Some(r) = rooms
         .values_mut()
-        .find(|r| r.state.players.iter().any(|p| p.id == id && !p.left) || r.uno.as_ref().is_some_and(|game| game.players.iter().any(|p| p.id == id && !p.left)))
+        .find(|r| r.has_active(&id))
     else {
         return error(StatusCode::BAD_REQUEST, "Вы не находитесь в лобби");
     };
@@ -75,17 +75,11 @@ pub async fn action(
         if next_room.host != id {
             return error(StatusCode::BAD_REQUEST, "Игру начинает создатель лобби");
         }
-        if next_room.state.status == durak_engine::Status::Playing || next_room.uno.as_ref().is_some_and(|game| game.status == durak_engine::Status::Playing) {
+        if next_room.status() == durak_engine::Status::Playing {
             return error(StatusCode::BAD_REQUEST, "Партия уже идёт");
         }
         let connected: HashSet<_> = state.clients.read().await.keys().cloned().collect();
-        let ready: Vec<_> = next_room
-            .state
-            .players
-            .iter()
-            .filter(|p| connected.contains(&p.id) && !p.left)
-            .map(|p| p.id.clone())
-            .collect();
+        let ready = next_room.online_ids(&connected);
         if ready.len() < 2 {
             return error(StatusCode::BAD_REQUEST, "Нужно минимум два игрока");
         }
@@ -96,7 +90,7 @@ pub async fn action(
         }) {
             return error(StatusCode::BAD_REQUEST, "Недостаточно фишек");
         }
-        if next_room.game == "uno" {
+        if next_room.is_uno() {
             let mut game = UnoState::new(ready.clone());
             if game.start(&mut SecureRandom).is_err() {
                 return error(StatusCode::BAD_REQUEST, "Не удалось начать игру");
@@ -112,12 +106,14 @@ pub async fn action(
             next_room.state = game;
         }
         for id in &ready {
-            next_accounts.get_mut(id).unwrap().balance -= next_room.bet;
+            if let Some(account) = next_accounts.get_mut(id) {
+                account.balance -= next_room.bet;
+            }
         }
         next_room.pot = next_room.bet * ready.len() as i64;
         next_room.payouts.clear();
         next_room.message = "Партия началась".into();
-    } else if next_room.game == "uno" {
+    } else if next_room.is_uno() {
         let Some(game) = next_room.uno.clone() else {
             return error(StatusCode::BAD_REQUEST, "Партия UNO не подготовлена");
         };
@@ -137,6 +133,7 @@ pub async fn action(
             Ok(transition) => transition,
             Err(rule) => {
                 let message = match rule {
+                    durak_engine::UnoRuleError::AlreadyPlaying => "Партия уже завершена",
                     durak_engine::UnoRuleError::WrongTurn => "Сейчас ход другого игрока",
                     durak_engine::UnoRuleError::CardNotInHand => "Этой карты нет в руке",
                     durak_engine::UnoRuleError::CardNotPlayable => "Эта карта не подходит",
@@ -286,12 +283,7 @@ pub async fn action(
     *accounts_guard = next_accounts;
     drop(accounts_guard);
     publish_room(&state, r).await;
-    let player_ids: Vec<_> = if r.game == "uno" {
-        r.uno.as_ref().map(|game| game.players.iter().map(|p| p.id.clone()).collect()).unwrap_or_default()
-    } else {
-        r.state.players.iter().map(|p| p.id.clone()).collect()
-    };
-    for player_id in player_ids {
+    for player_id in r.ids() {
         push_account(&state, &player_id).await;
     }
     broadcast_lobby(&state, &rooms).await;

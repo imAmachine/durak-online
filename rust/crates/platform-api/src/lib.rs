@@ -6,6 +6,7 @@ mod password;
 mod recovery;
 mod static_files;
 pub mod storage;
+mod throttle;
 
 use axum::{
     extract::State,
@@ -76,6 +77,7 @@ pub struct AppState {
     ready: Arc<std::sync::atomic::AtomicBool>,
     oauth: Option<Arc<oauth::Config>>,
     oauth_pending: Arc<Mutex<HashMap<String, oauth::Pending>>>,
+    throttle: Arc<std::sync::Mutex<throttle::Throttle>>,
 }
 
 impl AppState {
