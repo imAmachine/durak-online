@@ -2,9 +2,12 @@ import { createApi, requestJSON } from './api.js';
 import {
   AVATAR_TINTS, BET_OPTIONS, DECK_SIZES, EMPTY_ACCOUNT, INITIAL_HAND_SIZE, MAX_ROOM_PLAYERS,
   MAX_TABLE_PAIRS, RANK_ORDER, ROOM_WATCH_TIMEOUT_MS, SEAT_SEQUENCE_WAIT_MS, SUIT_ORDER,
-  betLabel, chips, clubDate, clubMoment, esc, generatePassword, initials, loadProfile,
-  readCredentials, wordForm
+  betLabel, chips, clubDate, clubMoment, esc, initials, loadProfile, readCredentials, wordForm
 } from './shared.js';
+import {
+  avatarHTML, bindCopyButtons, closeModal, copyButtonHTML, copyText, modalHeadingHTML, openModal,
+  modalTriggerElement, passwordFieldHTML, primaryButtonHTML, setModalTrigger, setSelfTint, toast
+} from './ui.js';
 import { cardAriaLabel, cardBackHTML, cardCornersHTML, cardHTML, handCardHTML, unoCardAriaLabel, unoCardBackHTML, unoCardHTML, unoCardLabel, unoColorName, unoHandCardHTML } from './card-markup.js';
 import { gameDefinition, gameModeLabel, lobbyGameCatalog } from './games.js';
 import { audioState, playGameSound, setSoundEnabled, unlockAudio } from './sound.js';
@@ -63,131 +66,10 @@ function saveProfile() {
   }
 }
 
-function tintOf(person) {
-  if (person && typeof person === 'object' && person.id === clientId) return AVATAR_TINTS[state.profile.tint % AVATAR_TINTS.length];
-  let hash = 0;
-  const name = typeof person === 'string' ? person : (person && person.name) || '?';
-  for (const symbol of name) hash = (hash * 31 + symbol.charCodeAt(0)) % 1000;
-  return AVATAR_TINTS[hash % AVATAR_TINTS.length];
-}
-
-function avatarHTML(person, className = 'mini-avatar') {
-  const name = typeof person === 'string' ? person : (person && person.name) || '?';
-  const tint = tintOf(person);
-  return `<span class="${className} avatar-tint" style="background:${tint}">${esc(initials(name))}</span>`;
-}
-function copyIconHTML() {
-  return '<svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 3.5v-1a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h1" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
-}
-function copyButtonHTML(value, label) {
-  return `<button type="button" class="admin-copy" data-copy="${esc(value)}" title="Скопировать: ${esc(value)}" aria-label="Скопировать ${esc(label || 'id')}">${copyIconHTML()}<span>${esc(value)}</span></button>`;
-}
-function bindCopyButtons(root) {
-  root.querySelectorAll('[data-copy]').forEach(button => button.addEventListener('click', async event => {
-    event.stopPropagation();
-    await copyText(button.dataset.copy);
-  }));
-}
-async function copyText(value) {
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(value); toast('Скопировано'); return; }
-  } catch (error) {}
-  const area = document.createElement('textarea');
-  area.value = value; area.setAttribute('readonly', ''); area.style.position = 'fixed'; area.style.opacity = '0'; document.body.appendChild(area); area.select();
-  let copied = false;
-  try { copied = document.execCommand('copy'); } catch (error) {}
-  area.remove(); toast(copied ? 'Скопировано' : 'Не удалось скопировать');
-}
-
 const apiClient = createApi(() => sessionToken);
 function api(path, body) {
   return apiClient(path, body);
 }
-
-let toastTimer = null;
-function toast(message) {
-  const element = document.querySelector('#toast');
-  element.textContent = message;
-  element.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => element.classList.remove('show'), 2600);
-}
-
-/* modal */
-const backdrop = document.querySelector('#modalBackdrop');
-let modalTrigger = null;
-function openModal(html, onMount) {
-  if (!backdrop) return;
-  if (!backdrop.classList.contains('open')) modalTrigger = document.activeElement;
-  const body = document.querySelector('#modalBody');
-  body.innerHTML = html;
-  backdrop.inert = false;
-  backdrop.setAttribute('aria-hidden', 'false');
-  backdrop.classList.add('open');
-  if (document.querySelector('#appShell')) document.querySelector('#appShell').inert = true;
-  document.body.classList.add('modal-open');
-  const heading = body.querySelector('h2');
-  if (heading) {
-    heading.id = 'modalTitle';
-    backdrop.querySelector('.modal').setAttribute('aria-labelledby', 'modalTitle');
-  }
-  if (onMount) onMount(body);
-  (body.querySelector('input, select, button') || backdrop.querySelector('#modalClose')).focus();
-}
-function modalHeadingHTML(label, title, subtitle) {
-  return `<div class="modal-label">${esc(label)}</div>
-    <h2>${esc(title)}</h2>
-    <p class="modal-subtitle">${esc(subtitle)}</p>`;
-}
-
-function primaryButtonHTML(id, label, full = false) {
-  return `<button class="primary-btn${full ? ' full' : ''}" id="${id}">${esc(label)}</button>`;
-}
-
-function passwordFieldHTML(id, label, type) {
-  return `<label>${esc(label)}<input id="${id}" type="${type}" minlength="4" maxlength="128" value="${esc(generatePassword())}" autocomplete="new-password"></label>`;
-}
-
-function closeModal() {
-  if (!backdrop) return;
-  backdrop.classList.remove('open');
-  if (document.querySelector('#appShell')) document.querySelector('#appShell').inert = false;
-  document.body.classList.remove('modal-open');
-  if (modalTrigger && modalTrigger.isConnected) modalTrigger.focus();
-  backdrop.inert = true;
-  backdrop.setAttribute('aria-hidden', 'true');
-}
-if (document.querySelector('#modalClose')) document.querySelector('#modalClose').addEventListener('click', closeModal);
-let backdropPressStarted = false;
-if (backdrop) backdrop.addEventListener('pointerdown', event => {
-  backdropPressStarted = event.target === backdrop;
-});
-if (backdrop) backdrop.addEventListener('pointerup', event => {
-  if (backdropPressStarted && event.target === backdrop) closeModal();
-  backdropPressStarted = false;
-});
-if (backdrop) backdrop.addEventListener('pointercancel', () => {
-  backdropPressStarted = false;
-});
-if (backdrop) backdrop.addEventListener('click', event => {
-  if (event.target === backdrop) event.preventDefault();
-});
-document.addEventListener('keydown', event => {
-  if (!backdrop || !backdrop.classList.contains('open')) return;
-  if (event.key === 'Escape') closeModal();
-  if (event.key === 'Tab') {
-    const controls = [...backdrop.querySelectorAll('button:not(:disabled), input, select, [tabindex="0"]')].filter(element => element.getClientRects().length);
-    const first = controls[0];
-    const last = controls[controls.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
-});
 
 /* profile */
 if (document.querySelector('#profileBtn')) document.querySelector('#profileBtn').addEventListener('click', () => {
@@ -362,6 +244,7 @@ function openProfileModal() {
         const data = await api('/api/profile', { clientId, name });
         state.profile = { name, tint };
         saveProfile();
+        setSelfTint(clientId, state.profile.tint);
         if (data.account) state.account = data.account;
         renderProfile();
         closeModal();
@@ -1541,17 +1424,6 @@ function startCardDrag(event, button) {
   window.addEventListener('blur', cancelCardDrag);
 }
 
-function gameTableMessage(game) {
-  const turnPlayer = game.players.find(player => player.id === game.turnId);
-  const defenderPlayer = game.players.find(player => player.role === 'defender');
-  const tableMessage = game.room.status === 'waiting'
-    ? 'Ожидаем игроков'
-    : game.room.status === 'playing' && turnPlayer
-      ? `${turnPlayer.name} ходит${defenderPlayer ? ` · ${defenderPlayer.name} защищается` : ''}`
-      : game.message;
-  return tableMessage;
-}
-
 function opponentSeats(game) {
   const myIndex = game.players.findIndex(player => player.id === (game.you && game.you.id));
   const seats = [];
@@ -1628,11 +1500,11 @@ function renderOpponentSeats(game) {
   const seats = opponentSeats(game);
   const seatRoot = document.querySelector('#seats');
   const focusedSeat = document.activeElement?.dataset.seat;
-  const previewSeat = modalTrigger?.dataset.seat;
+  const previewSeat = modalTriggerElement()?.dataset.seat;
   seatRoot.innerHTML = seats.map(player => opponentSeatHTML(player, game)).join('');
   seatRoot.querySelectorAll('.seat').forEach(seat => {
     if (seat.dataset.seat === focusedSeat) seat.focus({ preventScroll: true });
-    if (seat.dataset.seat === previewSeat) modalTrigger = seat;
+    if (seat.dataset.seat === previewSeat) setModalTrigger(seat);
     seat.addEventListener('click', () => {
       const player = state.game?.players.find(item => item.id === seat.dataset.seat);
       if (player) openPlayerPreview(player);
@@ -2330,6 +2202,7 @@ function startAmbient() {
 
 /* start */
 export async function startMain() {
+  setSelfTint(clientId, state.profile.tint);
   bindMainPage();
   bindSound();
   bindNavigation();

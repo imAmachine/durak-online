@@ -5,9 +5,11 @@ import vm from 'node:vm';
 const sharedSource = fs.readFileSync(new URL('../js/shared.js', import.meta.url), 'utf8').replace(/export const /g, 'const ').replace(/export function /g, 'function ');
 const cardMarkupSource = fs.readFileSync(new URL('../js/card-markup.js', import.meta.url), 'utf8').replace(/import[^;]+;\n/g, '').replace(/export function /g, 'function ');
 const apiSource = fs.readFileSync(new URL('../js/api.js', import.meta.url), 'utf8').replace(/export (async )?function /g, '$1function ');
+const uiSource = fs.readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').replace(/import[^;]+;\n/g, '').replace(/export (async )?function /g, '$1function ');
 const source = fs.readFileSync(new URL('../js/app-core.js', import.meta.url), 'utf8').replace(/import[^;]+;\n/g, '').replace(/export (async )?function /g, '$1function ');
 const adminSource = fs.readFileSync(new URL('../js/admin.js', import.meta.url), 'utf8')
   .replace(/import \{[^}]*\} from '\.\/shared\.js';\n/, '')
+  .replace(/import \{[^}]*\} from '\.\/ui\.js';\n/, '')
   .replace(/import \{ createApi \} from '\.\/api\.js';\n/, '')
   .replace("const api = createApi(() => '');", "const adminRequest = createApi(() => '');")
   .replace(/\bapi\(/g, 'adminRequest(');
@@ -37,11 +39,28 @@ function loadClient(admin = false) {
     sessionStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
   });
   const bundle = admin
-    ? `${sharedSource}\n${apiSource}\n${adminSource.replace(/export (async )?function /g, '$1function ')}`
-    : `${sharedSource}\n${apiSource}\n${cardMarkupSource}\n${source}`;
+    ? `${sharedSource}\n${apiSource}\n${uiSource}\n${adminSource.replace(/export (async )?function /g, '$1function ')}`
+    : `${sharedSource}\n${apiSource}\n${uiSource}\n${cardMarkupSource}\n${source}`;
   const started = vm.runInContext(`${bundle}\n${admin ? 'startAdmin();' : 'startMain();'}`, context, { filename: admin ? 'js/admin.js' : 'js/app-core.js' });
   if (!admin) context.api = vm.runInContext('api', context);
   return { context, elements, started };
+}
+const moduleExports = new Map();
+for (const name of ['api', 'card-markup', 'games', 'shared', 'sound', 'ui', 'app-core', 'admin']) {
+  const text = fs.readFileSync(new URL(`../js/${name}.js`, import.meta.url), 'utf8');
+  moduleExports.set(name, new Set([...text.matchAll(/export (?:async )?(?:function|const|let) (\w+)/g)].map(match => match[1])));
+}
+for (const name of ['app-core', 'admin', 'ui']) {
+  const text = fs.readFileSync(new URL(`../js/${name}.js`, import.meta.url), 'utf8');
+  for (const match of text.matchAll(/import \{([^}]*)\} from '\.\/([\w-]+)\.js';/g)) {
+    const exported = moduleExports.get(match[2]);
+    assert.ok(exported, `${name}.js импортирует неизвестный модуль ${match[2]}.js`);
+    for (const raw of match[1].split(',')) {
+      const symbol = raw.trim().split(/\s+as\s+/)[0];
+      if (!symbol) continue;
+      assert.ok(exported.has(symbol), `${name}.js импортирует ${symbol} из ${match[2]}.js, где его нет`);
+    }
+  }
 }
 const { context, elements: mainElements, started } = loadClient();
 await started;
