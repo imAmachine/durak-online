@@ -8,7 +8,13 @@ pub(super) fn room_summary(
     accounts: &HashMap<String, Account>,
     connected: &HashSet<String>,
 ) -> Value {
-    json!({"id":r.id,"name":r.name,"mode":if r.mode==Mode::Transfer{"transfer"}else{"classic"},"deckSize":r.deck_size.card_count(),"bet":r.bet,"status":status(r.state.status),"host":accounts.get(&r.host).map(|a|a.name.clone()).unwrap_or_default(),"players":r.state.players.iter().filter(|p| !p.left && connected.contains(&p.id)).map(|p|json!({"id":p.id,"name":accounts.get(&p.id).map(|a|a.name.clone()).unwrap_or_else(||p.id.clone()),"cards":p.hand.len(),"connected":true})).collect::<Vec<_>>(),"seats":MAX_PLAYERS})
+    let players = if let Some(game) = r.uno.as_ref().filter(|_| r.game == "uno") {
+        game.players.iter().filter(|p| !p.left && connected.contains(&p.id)).map(|p| json!({"id":p.id,"name":accounts.get(&p.id).map(|a|a.name.clone()).unwrap_or_else(||p.id.clone()),"cards":p.hand.len(),"connected":true})).collect::<Vec<_>>()
+    } else {
+        r.state.players.iter().filter(|p| !p.left && connected.contains(&p.id)).map(|p| json!({"id":p.id,"name":accounts.get(&p.id).map(|a|a.name.clone()).unwrap_or_else(||p.id.clone()),"cards":p.hand.len(),"connected":true})).collect::<Vec<_>>()
+    };
+    let room_status = r.uno.as_ref().filter(|_| r.game == "uno").map(|game| status(game.status)).unwrap_or_else(|| status(r.state.status));
+    json!({"id":r.id,"name":r.name,"game":r.game,"mode":if r.mode==Mode::Transfer{"transfer"}else{"classic"},"deckSize":if r.game=="uno"{108}else{r.deck_size.card_count()},"bet":r.bet,"status":room_status,"host":accounts.get(&r.host).map(|a| a.name.clone()).unwrap_or_default(),"players":players,"seats":MAX_PLAYERS})
 }
 pub(super) fn status(s: durak_engine::Status) -> &'static str {
     match s {
@@ -17,12 +23,39 @@ pub(super) fn status(s: durak_engine::Status) -> &'static str {
         durak_engine::Status::Finished => "finished",
     }
 }
+fn uno_snapshot(
+    r: &Room,
+    id: &str,
+    accounts: &std::collections::HashMap<String, Account>,
+    connected: &std::collections::HashSet<String>,
+) -> Value {
+    let Some(game) = r.uno.as_ref() else { return json!({"room":{"id":r.id,"name":r.name,"game":"uno","status":"waiting"},"players":[],"hand":[],"seq":r.seq,"log":[]}); };
+    let me = game.players.iter().find(|player| player.id == id);
+    let name = |player_id: &str| accounts.get(player_id).map(|account| account.name.clone()).unwrap_or_else(|| player_id.to_owned());
+    let hand = me.map(|player| player.hand.iter().copied().map(super::cards::uno_card_json).collect::<Vec<_>>()).unwrap_or_default();
+    let playable = game.playable_cards(id).iter().map(|card| card.id()).collect::<Vec<_>>();
+    let players = game.players.iter().enumerate().map(|(index, player)| json!({"id":player.id,"name":name(&player.id),"seat":index,"cards":player.hand.len(),"connected":connected.contains(&player.id),"left":player.left,"turn":game.current_player.as_deref() == Some(player.id.as_str())})).collect::<Vec<_>>();
+    let top_card = game.discard.last().copied().map(super::cards::uno_card_json);
+    let can_start = r.host == id && game.status != durak_engine::Status::Playing && game.players.iter().filter(|player| !player.left && connected.contains(&player.id)).count() >= MIN_PLAYERS;
+    let can_act = game.status == durak_engine::Status::Playing && game.current_player.as_deref() == Some(id);
+    let can_choose_color = can_act && game.choose_color_pending;
+    let can_draw = can_act && !game.choose_color_pending && (game.draw_pending > 0 || game.drawn_card.is_none());
+    let can_pass = game.can_pass(id);
+    let can_call_uno = can_act && !game.choose_color_pending && game.draw_pending == 0 && me.is_some_and(|player| player.hand.len() == 2 && !player.called_uno);
+    let can_play = can_act && !game.choose_color_pending && !playable.is_empty();
+    let finished = game.winner_id.as_ref().map(|winner| json!({"winnerId":winner,"winner":name(winner)}));
+    json!({"room":{"id":r.id,"name":r.name,"game":"uno","status":status(game.status),"bet":r.bet,"hostId":r.host},"players":players,"you":me.map(|player| json!({"id":player.id,"name":name(&player.id),"hand":hand,"turn":can_act,"canPlay":can_play})),"hand":hand,"playableIds":playable,"topCard":top_card,"discardCount":game.discard.len(),"deck":game.deck.len(),"currentColor":game.current_color.map(|color| color.label()),"currentPlayerId":game.current_player,"direction":game.direction,"drawPending":game.draw_pending,"drawnCardId":game.drawn_card.map(|card| card.id()),"canPlay":can_play,"canDraw":can_draw,"canPass":can_pass,"canChooseColor":can_choose_color,"canCallUno":can_call_uno,"canStart":can_start,"winner":game.winner_id,"finished":finished,"message":r.message,"payout":r.payouts.get(id).copied().unwrap_or(0),"seq":r.seq,"log":r.events.iter().rev().take(SNAPSHOT_LOG_LIMIT).rev().collect::<Vec<_>>()})
+}
+
 pub(super) fn snapshot(
     r: &Room,
     id: &str,
     accounts: &std::collections::HashMap<String, Account>,
     connected: &std::collections::HashSet<String>,
 ) -> Value {
+    if r.game == "uno" {
+        return uno_snapshot(r, id, accounts, connected);
+    }
     let game = &r.state;
     let me = game.players.iter().find(|p| p.id == id);
     let name = |id: Option<&str>| {

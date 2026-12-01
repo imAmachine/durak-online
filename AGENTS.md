@@ -46,8 +46,8 @@ The Rust backend stores rooms and accounts in SQLite and maintains active connec
 - `POST /api/profile`, `POST /api/leave`, `POST /api/admin`, `GET /api/status`.
 - Authenticated gameplay POSTs carry `clientId` and `body.token`; any POST supplying a
   `clientId` is also checked against `sessions` (including admin requests).
-- Static serving is allowlisted to `index.html`, `admin.html`, `app.js`, and `style.css`
-  (`/` → `index.html`, `/admin` → `admin.html`).
+- Static serving is allowlisted to `index.html`, `admin.html`, `/js/*.js`, and `/css/*.css`
+  (`/` → `index.html`, `/admin` → `admin.html`, `/style.css` → `css/style.css`).
 
 Players log in with the name and password of a club account through
 `POST /api/auth/temp/login`, which answers `{ clientId: "temp:...", token }`; the token is a
@@ -77,9 +77,9 @@ events. Snapshots include only the viewer's hand; preserve this privacy when add
 Stakes are 0, 50, 100, 250, or 500; the starting balance is 1000. Offline cancellation
 refunds stakes without recording a game.
 
-### Client (`app.js`, 2329 lines)
+### Client (`js/app-core.js`)
 
-Single non-module script loaded at the end of `index.html`; all DOM ids it uses are defined
+ES modules loaded from `/js/main.js` at the end of `index.html`; all DOM ids it uses are defined
 in `index.html`. Global mutable `state` object; server snapshots drive rendering
 (`connect()` → EventSource handlers → `renderGame()` / `renderLobby()`).
 
@@ -93,33 +93,74 @@ in `index.html`. Global mutable `state` object; server snapshots drive rendering
   `targetCardId` for a specific row). Server is authoritative; the client re-implements
   `beats()` only to give instant toasts.
 - `state.account` mirrors the server wallet/stats. The server pushes
-  `{ type: 'account' }` on connect and after every room broadcast, so the sidebar balance
+  `{ type: 'account' }` on connect and after every room broadcast, so the club bar balance
   and the profile modal use it directly; do not duplicate balance locally.
 - Admin panel lives on its own page (`admin.html`, served at `/admin`). `body[data-admin="page"]`
   switches the script to admin mode (`bootstrapAdminPage()`); the key is asked once per tab and
   kept in `sessionStorage['durak.admin']`, and `renderAdminPage()` / `renderAdminEditor()` list
   accounts and edit them through `/api/admin`. The main app has no admin entry point.
-- Personal cabinet: the `data-view="cabinet"` nav item (and the sidebar profile button) shows
-  `#cabinetView` through `renderCabinet()` with balance, stats, club history and profile/logout
-  actions; `signOut()` clears the session keys and returns to the login screen.
+- There is no sidebar. The single `.club-bar` at the top of `.app-shell` holds the brand
+  (`#brandHome`, returns to the lobby), the live club counter and the profile button, and it
+  stays on every view, so the lobby, cabinet and table share one piece of chrome.
+- Personal cabinet: the club bar profile button opens `#cabinetView` through `renderCabinet()`
+  with balance, stats, club history and profile/logout actions; `signOut()` clears the session
+  keys and returns to the login screen. The lobby console carries the only other entries
+  (rules, history, join by code, create), so no view needs a menu.
+- `applyViewTheme()` is the single place that picks the theme, and it always derives it from the
+  visible view: an open table uses its own game, everything else uses `state.lobbyGame`. It also
+  rebuilds the lobby chrome through `selectLobbyGame()` when the stored choice and the markup
+  disagree, so a theme can never outlive the content it belongs to (a UNO table used to leave
+  UNO colours on a Durak lobby after a reload).
+- `state.lobbyGame` is stored in `localStorage['durak.game']` (`loadLobbyGame()` / `saveLobbyGame()`),
+  so a reload reopens the last mode instead of defaulting to Durak. `selectLobbyGame()` is the
+  only writer of the lobby marker (`#lobbyView.dataset.game`) and the hero copy; `renderGame()`
+  only themes through `applyViewTheme()` and must not touch the lobby while it is hidden.
+- `setTableStatus()` is the only writer of the table plate (`#tableStatus`). The strong line is the
+  turn ("Ваш ход" / "X ходит") and it is bold and one size larger while it is the viewer's turn;
+  the second line repeats `room.message`, the action the server just reported ("Аня кладёт 7♠",
+  "Боря берёт 4 карты"). The plate replaced the old rule hints, so keep instructions out of it and
+  put feedback about what happened in. A changed line pops the plate.
+- Play feedback lives in shared helpers: `showSeatAction()` floats a chip with the last action over
+  the actor's seat, `trackTurn()` pulses the avatar of the player who just received the turn and
+  plays the `your-turn` cue for the viewer, and `nudgeHand()` lifts the now-playable hand cards.
+  UNO adds `syncUnoTint()` (the table washes in the current colour) and `flashUnoCall()` (a large
+  "UNO!" over the table when someone calls it). All of them respect reduced motion.
+- A rejoin must not rewrite history: `/api/join` only sets the "players ready" message while the
+  room is waiting, so reloading mid-game leaves the last action on the plate.
 - Hand cards sit in `.hand-slot` wrappers so the hover lift never moves the hover target:
   `.hand-slot:hover .hand-card` raises the card inside a box that stays put, which is what
   stopped the up/down flicker when the cursor rested on the lower part of a card. The row is
   rebuilt only when `#myHand`'s signature (card ids, dim flags, trump, room) changes, so an
   opponent's move no longer recreates the cards under the cursor.
-- `fitHand()` computes one `--overlap` for the hand row (a visible step of at least
-  `max(24, min(44, cardWidth * .33))`, so heavy hands overlap without becoming unreadable)
-  and, when even the minimum step does not fit, sets `zoom` on `#myHand`; a scrollable hand
-  (`overflow-x: auto` below 760px) is spaced for reading instead of being zoomed. `fitTable()`
-  does the same for up to six table pairs against the row cap in `--row-max` (88%, 96% below
-  760px). Both measure the parent box rather than clearing `zoom` first and only write changed
-  values, so a render never makes the layout jump or oscillate. Call both after rendering and
-  on resize.
+- `fitHand()` is the single sizing pass for both games and never zooms or scrolls: it picks one
+  card width from the viewport (`--hand-w` for Durak, `--uno-w` for UNO, bounded by width and
+  height) and one visible step, then writes `--overlap` so the row always fits the table box and
+  stays centered. A full hand therefore gets narrower cards and tighter overlap instead of a
+  clipped or scrollable row; `--lift` scales the hover lift with the card. `#myHand` keeps
+  `overflow: visible`, so a raised card is never cut off. `fitTable()` does the same for up to
+  six table pairs against the row cap in `--row-max` (88%, 96% below 760px). Both only write
+  changed values, so a render never makes the layout jump or oscillate. Call both after
+  rendering and on resize.
+- Card drags use pointer events, so one code path covers mouse and touch: `startCardDrag()` takes
+  the pointer on a playable card, the ghost follows the finger, and `endCardDrag()` drops on the
+  highlighted row or drop zone. A release under 18px with no target is treated as a tap and
+  leaves the click path alone; anything else sets `state.suppressClick` so one gesture never
+  plays two cards.
+- No card artwork on the page can be selected: `.card-face`, `.card-back`, `.hand-card`,
+  `.uno-card`, the hero fan and the ambient layer all carry `user-select: none` from
+  `00-foundation.css`. Keep decorative card markup out of the selection. 
 - Rendering uses `innerHTML` with template strings; every user-controlled value is passed
   through `esc()`. Keep doing that.
 - Profile lives in `localStorage['durak.profile']`. The interface uses one fixed dark theme. Card identity is per-tab
   (`sessionStorage`), so two tabs are two players.
 - Invite links are `/?code=XXXXXX`; `openJoinModal(code)` pre-fills the join modal.
+- `openRulesModal()` picks `UNO_RULES_HTML` or `RULES_HTML` from `body.dataset.game`, so the
+  lobby "Правила" button and the table button always show the rules of the visible game.
+- UNO cards come from `unoCardHTML()` / `unoCardFaceHTML()` in `card-markup.js`; the banner,
+  the discard, the hand and the ambient props all use that one component, and only `--uno-w`
+  changes per context. The opponent fan shrinks the white oval on the card back so it stays
+  inside the small card, and the table emblem keeps the big "UNO" on `letter-spacing: 0` with the
+  "BOMZHCLUB" caption centred under the wordmark instead of the shared `.55em` offset.
 
 ### Rust MCP
 
@@ -223,10 +264,17 @@ the opposite corner, and scales from .84 down to .48 across the breakpoints.
 
 Lobby chrome: the page header carries only the title and `.club-masthead` (weekday, date,
 clock, and a live "N столов · N игроков" line written by `renderMasthead()` / `renderLobby()`).
-Every lobby action (history, join by code, create) and the mode `.filter` live in
+Every lobby action (rules, history, join by code, create) and the mode `.filter` live in
 `.lobby-console` under the "Открытые столы" heading, and `updateResumeButton()` prepends the
 "Вернуться в игру" button to `.console-actions`. Keep actions out of `.topbar`; below 960px
 the actions collapse into a two-column grid.
+
+Club bar (`.club-bar`): sticky, `var(--glass)` tint plus a `backdrop-filter`, one border
+underneath, brand on the left and the club counter plus profile pill on the right. It replaces
+the old sidebar, so `--sidebar` is gone and `.app-shell` is a plain block. Below 800px the bar
+keeps the 36px mark and the avatar, hides the counter and the profile text, and the game screen
+takes `calc(100svh - 68px)`; `.main-content` drops to an 8px top padding while a table is open.
+`body[data-game='uno']` only recolours the same box through `--glass` and the brass border.
 
 Page backdrop: a fixed `.ambient` layer sits at `z-index: 0` behind `.app-shell` (`z-index: 1`).
 `startAmbient()` spawns random props into three depth layers: `.ambient-far` (dimmest, slowest,
@@ -250,8 +298,8 @@ carries the matte grain (`::after`, blended). The layer is `aria-hidden`, `point
 and becomes static under `prefers-reduced-motion` (placed at the `--rx` / `--ry` percentages).
 Keep it purely decorative: no focusable or clickable content, and keep it behind all app content.
 
-The logo block (`.brand`) is locked against text selection and keeps the default cursor on
-hover. Wallet and admin components (`.wallet`, `.admin-row`, `.bet-pill`, `.finish-payout`)
+The logo block (`.brand`, a real button that returns to the lobby) is locked against text
+selection and keeps the default cursor on hover. Wallet and admin components (`.wallet`, `.admin-row`, `.bet-pill`, `.finish-payout`)
 reuse the same tokens; the admin list is a scroll-free simple list, so long player lists can
 grow the modal which already scrolls.
 
@@ -263,10 +311,14 @@ way.
 
 The deck is a `.deck-stack` of card backs with the face-up trump card lying crosswise
 underneath, centered so its ends stick out evenly on both sides, and the count label centered
-beneath the stack. Table rows are `.pair` blocks where the defense card is offset down-right and
+beneath the stack. UNO hides the trump card but keeps the same layered `--depth` shadow stack
+(dark violet slabs), so the deck still reads as a pile; the count label follows the stack height.
+The UNO discard is a `.uno-discard` pile: the top card is rotated `-3deg` and the previous top
+lies underneath with only a small offset, so the pile reads as one stack instead of two cards
+knocked apart. Table rows are `.pair` blocks where the defense card is offset down-right and
 rotated slightly (`transform-origin: 0 0`) so the attack card's rank corner stays readable;
 each card renders rank corners top-left and bottom-right. Card faces come from
-`cardBodyHTML()` in `app.js` (pip layouts for numeric ranks, framed courts, a single suit
+`cardBodyHTML()` in `js/card-markup.js` (pip layouts for numeric ranks, framed courts, a single suit
 for aces) and scale through the `--corner-size` / `--pip-size` / `--ace-size` /
 `--court-size` variables, which the media queries override instead of touching font rules.
 
@@ -280,7 +332,7 @@ returns to the trigger on dismissal. Preserve these keyboard and reduced-motion 
   for the 52-card deck. Card ids are `rank + suit`, e.g. `Т♠`.
 - Card strength is the index in `RANKS_52`; `VALUES` is built from the full 52-rank list so
   both deck sizes share one ordering. The client duplicates this as `RANK_ORDER` in
-  `app.js`; keep the two lists identical.
+  `js/app-core.js`; keep the two lists identical.
 - `buildDeck()` orders suits first, ranks second. `startRound()` keeps `deck[0]` as the
   visible trump card and does not remove it: cards are dealt with `pop()` from the end, so
   the trump card is dealt last. `syncTrumpCard()` nulls the display once the deck empties.
@@ -308,6 +360,26 @@ returns to the trigger on dismissal. Preserve these keyboard and reduced-motion 
 - Limits: `MAX_PLAYERS = 6`, `MAX_TABLE_CARDS = 6`; player names truncated to 20 chars,
   room names to 40.
 
+UNO (`durak-engine/src/uno.rs`, `platform-api/src/game`):
+
+- Card ids are `<color>:<value>` or `wild` / `wild-draw-four`; `UnoColor::label()` is the wire
+  format (`red | yellow | green | blue`) and `POST /api/action` takes
+  `play | draw | callUno | chooseColor` (the last one reads `body.color`).
+- `choose_color_pending` blocks every action except `ChooseColor`, and `draw_pending` blocks
+  every action except `Draw`. The two are independent: a Wild Draw Four sets both, so the colour
+  choice must be allowed first and the four-card draw stays queued for the next player. Check
+  `choose_color_pending` before `draw_pending`, or the game stalls on a "+4".
+- Playing from a two-card hand requires `callUno` first, so `canCallUno` is true only while the
+  hand holds exactly two cards and the player has not called yet.
+- Wild Draw Four is rejected while the hand still holds the current colour; `Reverse` flips
+  `direction`, `Skip` advances twice, and `draw` recycles the discard pile minus its top card.
+- `start()` deals seven cards and leaves the discard empty: the first player opens the pile with
+  any card, so `topCard` is null and `currentColor` is unset until that play. After a plain draw
+  the drawn card may be played or skipped (`pass`, `canPass`), which is the only time passing is
+  allowed.
+- `room.message` describes the move ("Аня кладёт зелёный стоп — следующий пропускает ход",
+  "Боря берёт 4 карты"); the table plate shows it as the action line.
+
 ## Gotchas
 
 - **SSE connection and the matching session token are prerequisites for gameplay POSTs.**
@@ -334,9 +406,11 @@ returns to the trigger on dismissal. Preserve these keyboard and reduced-motion 
 - **Leaving during play** marks an active leaver as `left` and ends the game with that player
   as loser. A finished leaver is retained in the room and can still receive final settlement;
   leaving a waiting room removes the player normally.
-- **Asset cache busting is manual.** Script/style URLs in `index.html` carry `?v=N`
-  (`app.js?v=31`, `style.css?v=53`). Bump the matching version when changing those files, or
-  browsers may serve stale assets (static files are served without cache headers).
+- **Asset cache busting is manual.** Script/style URLs in `index.html` and `admin.html` carry
+  `?v=N` (`main.js?v=3`, `style.css?v=91`), and `css/style.css` versions each imported partial
+  (`03-table.css?v=3`, `05-responsive.css?v=66`, `07-uno.css?v=4`). Static responses send
+  `cache-control: no-store`, but bump the matching version anyway when changing those files:
+  module imports such as `./app-core.js` keep the URL of their importer's cache entry.
 - **Russian everywhere.** UI copy, server messages, README, and test labels are Russian.
   New user-facing strings should be Russian.
 - **Style:** 2-space indentation, semicolons, single quotes, arrow functions, `const`/`let`;

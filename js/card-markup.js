@@ -47,3 +47,44 @@ export function handCardHTML(card, dimmed) {
 export function cardBackHTML(extraClass = '') {
   return `<span class="card-back ${extraClass}" aria-hidden="true"><i></i><b>♠</b></span>`;
 }
+
+const UNO_VALUES = { skip: '⊘', reverse: '⇄', 'draw-two': '+2', wild: 'W', 'wild-draw-four': '+4' };
+
+const UNO_COLORS = { red: 'красная', yellow: 'жёлтая', green: 'зелёная', blue: 'синяя' };
+
+const UNO_COLOR_NAMES = { red: 'красный', yellow: 'жёлтый', green: 'зелёный', blue: 'синий' };
+
+const UNO_WORD_VALUES = { skip: 'пропуск', reverse: 'разворот', 'draw-two': 'плюс две', wild: 'смена цвета', 'wild-draw-four': 'плюс четыре' };
+
+export function unoColorName(color) {
+  return UNO_COLOR_NAMES[color] || '';
+}
+
+export function unoCardLabel(card) {
+  return UNO_VALUES[card.value] || card.value || card.id.split(':')[1] || card.id;
+}
+
+export function unoCardAriaLabel(card) {
+  const color = UNO_COLORS[card.color] || 'чёрная';
+  return `${color} ${UNO_WORD_VALUES[card.value] || card.value || card.id}`;
+}
+
+export function unoCardFaceHTML(card) {
+  const label = unoCardLabel(card);
+  return `<span class="uno-corner">${esc(label)}</span><span class="uno-oval">${esc(label)}</span><span class="uno-corner uno-corner-bottom">${esc(label)}</span>`;
+}
+
+export function unoCardHTML(card, { tag = 'div', className = '', attrs = '' } = {}) {
+  const color = card.color || 'wild';
+  const classes = `uno-card uno-${esc(color)}${className ? ` ${className}` : ''}`;
+  return `<${tag} class="${classes}"${attrs}>${unoCardFaceHTML(card)}</${tag}>`;
+}
+
+export function unoCardBackHTML(extraClass = '') {
+  return `<span class="card-back uno-back${extraClass ? ` ${extraClass}` : ''}" aria-hidden="true"><i>UNO</i></span>`;
+}
+
+export function unoHandCardHTML(card, playable) {
+  const attrs = ` data-card="${esc(card.id)}" aria-label="Карта ${esc(unoCardAriaLabel(card))}"${playable ? '' : ' disabled'}`;
+  return `<div class="hand-slot">${unoCardHTML(card, { tag: 'button', className: 'hand-card', attrs })}</div>`;
+}

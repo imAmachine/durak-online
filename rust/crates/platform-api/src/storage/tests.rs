@@ -106,6 +106,7 @@ fn finished_history_is_atomic_idempotent_and_restored_without_users() {
     let path = dir.path().join("history.sqlite");
     let history = FinishedGameHistory {
         room: "Комната".into(),
+        game_type: "durak".into(),
         mode: "classic".into(),
         at: 42,
         loser: "discord:loser".into(),
@@ -156,6 +157,7 @@ fn invalid_history_rolls_back_transition() {
     };
     let invalid = FinishedGameHistory {
         room: "room".into(),
+        game_type: "durak".into(),
         mode: "unknown".into(),
         at: 1,
         loser: "discord:x".into(),
@@ -182,6 +184,7 @@ fn history_lists_newest_first_for_reused_room_and_limits_results() {
         };
         let history = FinishedGameHistory {
             room: "room".into(),
+            game_type: "durak".into(),
             mode: "transfer".into(),
             at: 1,
             loser: format!("player-{seq}"),
@@ -299,6 +302,7 @@ fn deleting_account_removes_identity_credentials_and_its_finished_games() {
     repo.save_account(&account).unwrap();
     let history = FinishedGameHistory {
         room: "Стол".into(),
+        game_type: "durak".into(),
         mode: "classic".into(),
         at: 1,
         loser: "Гость".into(),

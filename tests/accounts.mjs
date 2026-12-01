@@ -92,7 +92,7 @@ try {
   check('страница панели отдаётся', page.ok && /id="adminLogin"/.test(html) && /id="adminList"/.test(html), String(page.status));
   const lobby = await (await fetch(`${base}/`)).text();
   check('на главной нет кнопки панели', !/vhod-administratora|loginAdmin|data-view="admin"/.test(lobby));
-  check('на главной есть личный кабинет', /data-view="cabinet"/.test(lobby));
+  check('на главной есть личный кабинет', /id="profileBtn"/.test(lobby) && /Открыть личный кабинет/.test(lobby));
 
   const before = await status();
   const accounts = [];

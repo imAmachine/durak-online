@@ -204,4 +204,4 @@
   .ambient-near .amb-card,
   .ambient-near .amb-chip { filter: blur(3.5px) brightness(var(--dim, .64)) saturate(.95); }
 }
-.app-shell { display: flex; min-height: 100vh; position: relative; z-index: 1; }
+.app-shell { position: relative; z-index: 1; min-height: 100vh; }

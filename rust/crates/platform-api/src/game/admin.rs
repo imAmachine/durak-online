@@ -95,10 +95,30 @@ pub async fn admin(
             .await
             .iter()
             .filter_map(|(rid, room)| {
-                (room.state.status == durak_engine::Status::Playing
-                    && room.state.players.iter().any(|p| p.id == id && !p.left))
+                ((room.state.status == durak_engine::Status::Playing || room.uno.as_ref().is_some_and(|game| game.status == durak_engine::Status::Playing))
+                    && (room.state.players.iter().any(|p| p.id == id && !p.left) || room.uno.as_ref().is_some_and(|game| game.players.iter().any(|p| p.id == id && !p.left))))
                 .then_some(rid.clone())
             })
+            .collect();
+        let finished_rooms: Vec<String> = state
+            .rooms
+            .read()
+            .await
+            .iter()
+            .filter(|(_, room)| {
+                let playing = room.state.status == durak_engine::Status::Playing
+                    || room
+                        .uno
+                        .as_ref()
+                        .is_some_and(|game| game.status == durak_engine::Status::Playing);
+                !playing
+                    && (room.state.players.iter().any(|p| p.id == id)
+                        || room
+                            .uno
+                            .as_ref()
+                            .is_some_and(|game| game.players.iter().any(|p| p.id == id)))
+            })
+            .map(|(rid, _)| rid.clone())
             .collect();
         let mut rooms = state.rooms.write().await;
         for rid in room_ids {
@@ -108,6 +128,9 @@ pub async fn admin(
             {
                 return error(StatusCode::SERVICE_UNAVAILABLE, "Хранилище недоступно");
             }
+        }
+        for rid in &finished_rooms {
+            rooms.remove(rid);
         }
         broadcast_lobby(&state, &rooms).await;
         let live_rooms = rooms.keys().cloned().collect();

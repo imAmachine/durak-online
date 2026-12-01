@@ -3,7 +3,7 @@ use super::{
     AppState, CommitMeta, Room, BETS, ROOM_NAME_LIMIT,
 };
 use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
-use durak_engine::{DeckSize, DurakState, Mode};
+use durak_engine::{DeckSize, DurakState, Mode, UnoState};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -37,7 +37,7 @@ pub async fn create(
     let mut rooms = state.rooms.write().await;
     if rooms
         .values()
-        .any(|r| r.state.players.iter().any(|p| p.id == id && !p.left))
+        .any(|r| r.state.players.iter().any(|p| p.id == id && !p.left) || r.uno.as_ref().is_some_and(|game| game.players.iter().any(|p| p.id == id && !p.left)))
     {
         return error(StatusCode::BAD_REQUEST, "Вы уже в лобби");
     };
@@ -64,6 +64,13 @@ pub async fn create(
             }
         }
     };
+    let game = body
+        .get("gameType")
+        .and_then(Value::as_str)
+        .unwrap_or("durak");
+    if game != "durak" && game != "uno" {
+        return error(StatusCode::BAD_REQUEST, "Неизвестный тип игры");
+    }
     let mode = if body.get("mode").and_then(Value::as_str) == Some("transfer") {
         Mode::Transfer
     } else {
@@ -104,11 +111,13 @@ pub async fn create(
             .chars()
             .take(ROOM_NAME_LIMIT)
             .collect(),
+        game: game.into(),
         mode,
         deck_size: size,
         bet,
         host: id.clone(),
         state: DurakState::new(vec![id.clone()], mode, size),
+        uno: (game == "uno").then(|| UnoState::new(vec![id.clone()])),
         seq: 0,
         events: vec![],
         pot: 0,
@@ -167,11 +176,18 @@ pub async fn join(
         return error(StatusCode::NOT_FOUND, "Лобби с таким кодом не найдено");
     };
     let prior = target.state.players.iter().position(|p| p.id == id);
-    let existing = prior.is_some_and(|index| !target.state.players[index].left);
-    if target.state.status == durak_engine::Status::Playing && !existing {
+    let uno_prior = target.uno.as_ref().and_then(|game| game.players.iter().position(|p| p.id == id));
+    let existing = prior.is_some_and(|index| !target.state.players[index].left) || uno_prior.is_some_and(|index| target.uno.as_ref().is_some_and(|game| !game.players[index].left));
+    if (target.state.status == durak_engine::Status::Playing || target.uno.as_ref().is_some_and(|game| game.status == durak_engine::Status::Playing)) && !existing {
         return error(StatusCode::BAD_REQUEST, "Игра уже началась");
     };
-    if prior.is_none() && target.state.players.len() >= 6 {
+    let player_count = target
+        .uno
+        .as_ref()
+        .filter(|_| target.game == "uno")
+        .map(|game| game.players.len())
+        .unwrap_or_else(|| target.state.players.len());
+    if prior.is_none() && player_count >= 6 {
         return error(StatusCode::BAD_REQUEST, "В лобби нет свободных мест");
     };
     if !existing
@@ -186,7 +202,7 @@ pub async fn join(
     };
     let previous = rooms
         .iter()
-        .find(|(key, r)| *key != &rid && r.state.players.iter().any(|p| p.id == id && !p.left))
+        .find(|(key, r)| *key != &rid && (r.state.players.iter().any(|p| p.id == id && !p.left) || r.uno.as_ref().is_some_and(|game| game.players.iter().any(|p| p.id == id && !p.left))))
         .map(|(key, _)| key.clone());
     if previous.is_some() {
         return error(StatusCode::BAD_REQUEST, "Сначала покиньте текущее лобби");
@@ -234,6 +250,9 @@ pub async fn join(
     if !existing {
         if let Some(index) = prior {
             r.state.players[index].left = false;
+            if let Some(uno) = r.uno.as_mut() {
+                uno.players[index].left = false;
+            }
         } else {
             r.state.players.push(durak_engine::Player {
                 id: id.clone(),
@@ -241,9 +260,19 @@ pub async fn join(
                 finished: false,
                 left: false,
             });
+            if let Some(uno) = r.uno.as_mut() {
+                uno.players.push(durak_engine::UnoPlayer {
+                    id: id.clone(),
+                    hand: vec![],
+                    left: false,
+                    called_uno: false,
+                });
+            }
         }
     }
-    r.message = "Игроки готовы. Создатель лобби может начать игру".into();
+    if !(r.state.status == durak_engine::Status::Playing || r.uno.as_ref().is_some_and(|game| game.status == durak_engine::Status::Playing)) {
+        r.message = "Игроки готовы. Создатель лобби может начать игру".into();
+    }
     let connected = state.clients.read().await.keys().cloned().collect();
     let out = json!({"room":room_summary(r,&next_accounts,&connected),"account":next_accounts.get(&id).map(|a|a.public(true))});
     if commit_room(

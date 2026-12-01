@@ -4,15 +4,16 @@ use rusqlite::Result as SqlResult;
 impl Repository {
     pub fn list_history(&self, limit: u32) -> SqlResult<Vec<FinishedGameHistory>> {
         let mut statement = self.connection.prepare(
-            "SELECT room,mode,at,loser,bet FROM lobby_history ORDER BY ordinal DESC LIMIT ?1",
+            "SELECT room,game_type,mode,at,loser,bet FROM lobby_history ORDER BY ordinal DESC LIMIT ?1",
         )?;
         let rows = statement.query_map([i64::from(limit.min(100))], |row| {
             Ok(FinishedGameHistory {
                 room: row.get(0)?,
-                mode: row.get(1)?,
-                at: row.get(2)?,
-                loser: row.get(3)?,
-                bet: row.get(4)?,
+                game_type: row.get(1)?,
+                mode: row.get(2)?,
+                at: row.get(3)?,
+                loser: row.get(4)?,
+                bet: row.get(5)?,
             })
         })?;
         rows.collect()

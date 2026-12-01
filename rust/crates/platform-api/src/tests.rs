@@ -955,6 +955,7 @@ async fn unlinked_active_room_fails_closed_at_startup_without_deleting_rows() {
     let room = game::Room {
         id: "ORPHAN".into(),
         name: "Locked stakes".into(),
+        game: "durak".into(),
         mode: durak_engine::Mode::Classic,
         deck_size: durak_engine::DeckSize::ThirtySix,
         bet: 50,
@@ -964,6 +965,7 @@ async fn unlinked_active_room_fails_closed_at_startup_without_deleting_rows() {
             durak_engine::Mode::Classic,
             durak_engine::DeckSize::ThirtySix,
         ),
+        uno: None,
         seq: 1,
         events: vec![json!({"seq":1})],
         pot: 100,

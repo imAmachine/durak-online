@@ -1,0 +1,417 @@
+/* UNO theme: only token values and card artwork change, geometry stays shared with the club theme. */
+
+body[data-game='uno'] {
+  --uno-red: #ed1c24;
+  --uno-yellow: #ffca05;
+  --uno-green: #00a651;
+  --uno-blue: #0875bf;
+  --uno-ink: #fff8e8;
+
+  --bg: #0b0a22;
+  --bg-2: #12102f;
+  --panel: #181440;
+  --panel-2: #1f1a4e;
+  --panel-3: #272059;
+  --ivory: #fdf7ea;
+  --ivory-dim: #d9d2ee;
+  --muted: #a8a2c9;
+  --muted-2: #8b85af;
+  --line: rgba(238, 232, 255, .13);
+  --line-strong: rgba(238, 232, 255, .26);
+  --brass: var(--uno-yellow);
+  --brass-bright: #ffe36b;
+  --brass-deep: #b68600;
+  --brass-soft: rgba(255, 202, 5, .15);
+  --felt-brass: #ffe36b;
+  --red: #ff7a6b;
+  --green: #46d99b;
+  --felt: #241a5c;
+  --felt-deep: #0b0a22;
+  --felt-ink: var(--uno-ink);
+  --shadow: 0 42px 90px rgba(4, 2, 20, .6);
+  --shadow-soft: 0 22px 48px rgba(4, 2, 20, .42);
+  --accent-contrast: #211832;
+  --overlay-scrim: rgba(5, 3, 26, .78);
+  --page-glow-warm: rgba(255, 202, 5, .08);
+  --page-glow-cool: rgba(45, 43, 135, .22);
+  --surface-sheen: rgba(255, 255, 255, .04);
+  --glass: rgba(11, 10, 34, .84);
+
+  --seat-chip: rgba(17, 16, 63, .92);
+  --seat-chip-line: rgba(255, 202, 5, .5);
+  --status-bg: rgba(17, 16, 63, .9);
+  --status-bg-active: rgba(38, 30, 96, .94);
+  --status-line: rgba(255, 202, 5, .42);
+  --status-line-active: rgba(255, 202, 5, .72);
+  --drop-zone-bg: rgba(17, 16, 63, .92);
+  --drop-zone-idle-bg: rgba(17, 16, 63, .3);
+}
+
+/* lobby */
+
+#lobbyView[data-game='uno'] .hero-banner {
+  background:
+    radial-gradient(80% 120% at 88% 15%, rgba(255, 202, 5, .2), transparent 42%),
+    radial-gradient(70% 100% at 14% 104%, rgba(8, 117, 191, .24), transparent 54%),
+    linear-gradient(120deg, #160d35 0%, #2b104d 42%, #65133f 72%, #24113f 100%);
+  border-color: rgba(255, 202, 5, .42);
+  box-shadow: 0 34px 76px rgba(7, 2, 24, .52), inset 0 1px 0 rgba(255, 255, 255, .14), inset 0 -30px 70px rgba(0, 0, 0, .22);
+}
+
+#lobbyView[data-game='uno'] .hero-banner::after {
+  content: 'UNO';
+  position: absolute;
+  right: 2%;
+  bottom: -18%;
+  color: rgba(255, 255, 255, .07);
+  font: 900 clamp(130px, 20vw, 300px)/.8 var(--font-sans);
+  letter-spacing: -.15em;
+  text-shadow: 0 18px 42px rgba(0, 0, 0, .28);
+  transform: rotate(-12deg);
+}
+
+#lobbyView[data-game='uno'] .hero-copy::before { background: linear-gradient(90deg, rgba(23, 16, 68, .94), rgba(23, 16, 68, .6) 68%, transparent); }
+#lobbyView[data-game='uno'] .hero-copy h2 em { color: var(--uno-yellow); }
+#lobbyView[data-game='uno'] .hero-cards::before { background: radial-gradient(closest-side, rgba(255, 202, 5, .22), transparent 66%); filter: blur(18px); }
+#lobbyView[data-game='uno'] .hero-cards::after { background: radial-gradient(closest-side, rgba(5, 2, 24, .72), transparent 72%); filter: blur(16px); }
+#lobbyView[data-game='uno'] .hero-note { color: var(--accent-contrast); background: var(--uno-yellow); }
+#lobbyView[data-game='uno'] .hero-seal { border-color: rgba(255, 202, 5, .55); color: var(--uno-yellow); background: radial-gradient(circle at 32% 28%, rgba(255, 202, 5, .2), rgba(20, 12, 45, .94) 70%); box-shadow: 0 18px 36px rgba(0, 0, 0, .45), inset 0 0 0 4px rgba(18, 12, 44, .92), inset 0 0 0 5px rgba(255, 202, 5, .24); }
+#lobbyView[data-game='uno'] .ornament span { color: var(--uno-red); }
+#lobbyView[data-game='uno'] .rule-card, #lobbyView[data-game='uno'] .game-card { border-color: rgba(255, 202, 5, .3); }
+
+/* shared card face: banner, table, hand and ambient all scale from --uno-w */
+
+.uno-card {
+  --uno-w: 150px;
+  --uno-h: calc(var(--uno-w) * 1.4);
+  --uno-radius: calc(var(--uno-w) * .115);
+  --uno-frame: max(2px, calc(var(--uno-w) * .033));
+  --uno-face: var(--uno-red);
+  --uno-oval-ink: #c81119;
+
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--uno-w);
+  height: var(--uno-h);
+  padding: 0;
+  overflow: hidden;
+  border: var(--uno-frame) solid #fff;
+  border-radius: var(--uno-radius);
+  color: var(--uno-ink);
+  background:
+    linear-gradient(158deg, rgba(255, 255, 255, .2), rgba(255, 255, 255, 0) 46%, rgba(0, 0, 0, .18)),
+    var(--uno-face);
+  box-shadow: 0 calc(var(--uno-w) * .1) calc(var(--uno-w) * .2) rgba(8, 5, 26, .34), inset 0 0 0 1px rgba(10, 6, 24, .24);
+  font: 900 calc(var(--uno-w) * .2)/1 var(--font-sans);
+  text-transform: uppercase;
+}
+
+.uno-card::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  top: 50%;
+  left: 50%;
+  width: 128%;
+  height: 64%;
+  border-radius: 50%;
+  background: linear-gradient(166deg, #fffdf6 0%, #f7f1e2 62%, #e8dec8 100%);
+  box-shadow: inset 0 0 calc(var(--uno-w) * .08) rgba(23, 16, 40, .1);
+  transform: translate(-50%, -50%) rotate(-33deg);
+}
+
+.uno-card::after {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  inset: calc(var(--uno-w) * .052);
+  border: 1px solid rgba(255, 255, 255, .3);
+  border-radius: calc(var(--uno-radius) * .62);
+  pointer-events: none;
+}
+
+.uno-oval {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  min-width: 46%;
+  min-height: 34%;
+  padding: 0 calc(var(--uno-w) * .05);
+  color: var(--uno-oval-ink);
+  font-size: calc(var(--uno-w) * .34);
+  letter-spacing: -.03em;
+  line-height: .82;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, .5);
+}
+
+.uno-corner {
+  position: absolute;
+  z-index: 3;
+  top: calc(var(--uno-w) * .075);
+  left: calc(var(--uno-w) * .09);
+  color: var(--uno-ink);
+  font-size: calc(var(--uno-w) * .125);
+  letter-spacing: -.02em;
+  line-height: 1;
+  text-shadow: 0 1px 2px rgba(10, 6, 26, .45);
+}
+
+.uno-corner-bottom {
+  top: auto;
+  right: calc(var(--uno-w) * .09);
+  bottom: calc(var(--uno-w) * .075);
+  left: auto;
+  transform: rotate(180deg);
+}
+
+.uno-red { --uno-face: var(--uno-red); --uno-oval-ink: #cf1119; }
+.uno-yellow { --uno-face: var(--uno-yellow); --uno-oval-ink: #b47a00; }
+.uno-green { --uno-face: var(--uno-green); --uno-oval-ink: #00803f; }
+.uno-blue { --uno-face: var(--uno-blue); --uno-oval-ink: #06598f; }
+.uno-yellow .uno-corner { color: #2c1e00; text-shadow: 0 1px 0 rgba(255, 255, 255, .35); }
+
+.uno-wild { --uno-face: #17132a; }
+.uno-wild .uno-oval {
+  width: 56%;
+  min-width: 0;
+  min-height: 0;
+  aspect-ratio: 1;
+  padding: 0;
+  border-radius: 50%;
+  background: conic-gradient(var(--uno-red) 0 25%, var(--uno-blue) 0 50%, var(--uno-yellow) 0 75%, var(--uno-green) 0);
+  color: transparent;
+  font-size: 0;
+  text-shadow: none;
+  box-shadow: inset 0 0 0 calc(var(--uno-w) * .014) rgba(255, 255, 255, .9), 0 0 0 1px rgba(23, 16, 40, .14);
+}
+
+/* card back: opponent fans, deck and deal ghosts reuse the shared .card-back box */
+
+.uno-back {
+  border-color: rgba(255, 255, 255, .82);
+  border-radius: calc(var(--card-w, 14px) * .14);
+  color: var(--uno-red);
+  background: linear-gradient(158deg, #2c2370 0%, #171140 58%, #0b0a22 100%);
+}
+
+.uno-back::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 128%;
+  height: 62%;
+  border: 0;
+  border-radius: 50%;
+  background: linear-gradient(166deg, #fffdf6 0%, #f7f1e2 62%, #e8dec8 100%);
+  transform: translate(-50%, -50%) rotate(-33deg);
+}
+
+.uno-back > i {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--uno-red);
+  font: 900 calc(var(--card-w, 18px) * .3)/1 var(--font-sans);
+  font-style: normal;
+  letter-spacing: -.05em;
+  opacity: 1;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, .6);
+}
+
+#gameScreen[data-game='uno'] .opponent-fan .uno-back::before { width: 88%; height: 46%; }
+
+/* banner cards reuse the club fan geometry, only the face artwork differs */
+
+#lobbyView[data-game='uno'] .uno-hero-card {
+  --uno-w: 192px;
+  position: absolute;
+  height: 280px;
+  box-shadow: 0 22px 45px rgba(0, 0, 0, .5);
+  transform-origin: 50% 92%;
+  transition: transform .38s var(--ease), box-shadow .38s ease;
+}
+
+/* table: colours and artwork only, placement comes from the shared table layout */
+
+#gameScreen[data-game='uno'] .table {
+  border-color: rgba(255, 202, 5, .5);
+  color: var(--uno-ink);
+  background: radial-gradient(ellipse at 50% 38%, #473193 0%, #252060 42%, #11133f 100%);
+  box-shadow: 0 50px 100px rgba(0, 0, 0, .65), inset 0 0 140px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .13);
+}
+
+#gameScreen[data-game='uno'] .table::before { background-image: radial-gradient(rgba(255, 255, 255, .07) 1px, transparent 1px); background-size: 5px 5px; opacity: .32; }
+#gameScreen[data-game='uno'] .table::after { border-color: rgba(255, 202, 5, .3); box-shadow: inset 0 0 0 7px rgba(255, 255, 255, .025); }
+
+#gameScreen[data-game='uno'] .uno-tint {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background-color: var(--uno-tint, transparent);
+  mix-blend-mode: screen;
+  opacity: .16;
+  transition: background-color .55s ease;
+  pointer-events: none;
+}
+
+#gameScreen[data-game='uno'] .uno-call-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  color: var(--uno-yellow);
+  font: 900 clamp(64px, 9vw, 148px)/1 var(--font-sans);
+  letter-spacing: -.02em;
+  text-shadow: 0 0 42px rgba(255, 202, 5, .55), 0 10px 30px rgba(0, 0, 0, .5);
+  pointer-events: none;
+}
+#gameScreen[data-game='uno'] .table-emblem { color: rgba(255, 255, 255, .05); }
+#gameScreen[data-game='uno'] .table-emblem span { font-family: var(--font-sans); font-weight: 900; font-size: clamp(112px, 15vw, 220px); letter-spacing: 0; }
+#gameScreen[data-game='uno'] .table-emblem small { margin-left: 0; margin-right: -.55em; color: rgba(255, 202, 5, .42); }
+#gameScreen[data-game='uno'] .table-status strong { color: var(--uno-yellow); }
+#gameScreen[data-game='uno'] .table-status span { color: rgba(255, 248, 232, .72); }
+#gameScreen[data-game='uno'] .seat.turn > .mini-avatar { box-shadow: 0 0 0 3px var(--uno-yellow), 0 10px 24px rgba(0, 0, 0, .42); }
+#gameScreen[data-game='uno'] .seat.turn::after { color: var(--accent-contrast); background: var(--uno-yellow); }
+#gameScreen[data-game='uno'] .seat-state { color: rgba(255, 202, 5, .8); }
+
+#gameScreen[data-game='uno'] .deck-trump { display: none; }
+#gameScreen[data-game='uno'] .deck-back {
+  border: calc(var(--deck-w) * .05) solid #fff;
+  border-radius: calc(var(--deck-w) * .13);
+  background: linear-gradient(158deg, #2c2370 0%, #171140 58%, #0b0a22 100%);
+  box-shadow:
+    calc(var(--depth) * .5px) calc(var(--depth) * .5px) 0 #241c5c,
+    calc(var(--depth) * 1px) calc(var(--depth) * 1px) 0 #1d164e,
+    calc(var(--depth) * 1.5px) calc(var(--depth) * 1.5px) 0 #181043,
+    calc(var(--depth) * 2px) calc(var(--depth) * 2px) 0 #130c37,
+    var(--deck-base-offset) var(--deck-base-offset) 0 #0e0930,
+    0 20px 34px rgba(5, 3, 26, .5),
+    inset 0 0 0 1px rgba(0, 0, 0, .3);
+}
+#gameScreen[data-game='uno'] .deck.empty .deck-back { opacity: .18; box-shadow: none; }
+#gameScreen[data-game='uno'] .deck-back::before { inset: auto; top: 50%; left: 50%; width: 128%; height: 62%; border: 0; border-radius: 50%; background: linear-gradient(166deg, #fffdf6 0%, #f7f1e2 62%, #e8dec8 100%); transform: translate(-50%, -50%) rotate(-33deg); }
+#gameScreen[data-game='uno'] .deck-back i { position: relative; z-index: 1; color: var(--uno-red); font: 900 calc(var(--deck-w) * .28)/1 var(--font-sans); letter-spacing: -.05em; opacity: 1; text-shadow: 0 1px 0 rgba(255, 255, 255, .6); }
+#gameScreen[data-game='uno'] .deck-count { color: rgba(255, 248, 232, .75); }
+
+#gameScreen[data-game='uno'] .uno-color-dot {
+  display: block;
+  width: calc(var(--deck-w, 42px) * .32);
+  height: calc(var(--deck-w, 42px) * .32);
+  border-radius: 50%;
+  background: var(--uno-face, transparent);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .85), 0 2px 6px rgba(0, 0, 0, .35);
+}
+
+#gameScreen[data-game='uno'] .uno-discard {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: calc(var(--card-w) * .05);
+}
+
+#gameScreen[data-game='uno'] .uno-discard .uno-card {
+  --uno-w: var(--card-w);
+  box-shadow: 0 24px 44px rgba(8, 5, 38, .48);
+}
+
+#gameScreen[data-game='uno'] .uno-discard-under {
+  position: absolute;
+  z-index: 0;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-7deg) translate(-2%, 1%);
+  filter: brightness(.76) saturate(.92);
+}
+
+#gameScreen[data-game='uno'] .uno-discard-top { position: relative; z-index: 1; transform: rotate(-3deg); }
+
+#gameScreen[data-game='uno'] .my-hand { --uno-w: clamp(64px, 8vw, 104px); }
+#gameScreen[data-game='uno'] .my-hand .hand-slot { width: var(--uno-w); height: calc(var(--uno-w) * 1.4); }
+#gameScreen[data-game='uno'] .my-hand .hand-card.uno-card { width: 100%; height: 100%; min-width: 0; min-height: 0; }
+#gameScreen[data-game='uno'] .hand-card:disabled { cursor: default; }
+#gameScreen[data-game='uno'] .hand-card:disabled .uno-oval { opacity: .62; }
+#gameScreen[data-game='uno'] .hand-card:disabled .uno-corner { opacity: .5; }
+
+#gameScreen[data-game='uno'] .uno-color-btn {
+  min-width: 92px;
+  min-height: 42px;
+  border: 1px solid rgba(255, 255, 255, .6);
+  border-radius: 10px;
+  color: #fff;
+  background: var(--uno-face);
+  box-shadow: 0 10px 20px rgba(0, 0, 0, .28);
+  font: 700 12px/1 var(--font-sans);
+  letter-spacing: .04em;
+}
+
+#gameScreen[data-game='uno'] .uno-color-btn:hover { transform: translateY(-2px); }
+#gameScreen[data-game='uno'] .uno-color-btn.uno-yellow { color: #2c1e00; }
+#gameScreen[data-game='uno'] .uno-call { box-shadow: 0 8px 20px rgba(237, 28, 36, .35); }
+
+/* game chrome: shared boxes, UNO typography */
+
+#gameScreen[data-game='uno'] .game-top > .ghost-btn { border-color: rgba(255, 202, 5, .3); color: rgba(255, 248, 232, .8); background: rgba(17, 16, 63, .48); }
+#gameScreen[data-game='uno'] .game-top > .ghost-btn:hover { border-color: var(--uno-yellow); color: var(--accent-contrast); background: var(--uno-yellow); }
+#gameScreen[data-game='uno'] .table-title strong { color: #fff; font-family: var(--font-sans); font-weight: 800; letter-spacing: -.04em; }
+#gameScreen[data-game='uno'] .table-title small { color: rgba(255, 202, 5, .78); }
+#gameScreen[data-game='uno'] .code-btn { border-color: rgba(255, 202, 5, .45); color: var(--uno-yellow); background: rgba(17, 16, 63, .58); }
+#gameScreen[data-game='uno'] .mobile-deck-info { color: rgba(255, 248, 232, .62); }
+#gameScreen[data-game='uno'] .mobile-deck-info b { color: var(--uno-yellow); }
+#gameScreen[data-game='uno'] .mobile-deck-info b.uno-red { color: #ff7a6b; }
+#gameScreen[data-game='uno'] .mobile-deck-info b.uno-yellow { color: var(--uno-yellow); }
+#gameScreen[data-game='uno'] .mobile-deck-info b.uno-green { color: #46d99b; }
+#gameScreen[data-game='uno'] .mobile-deck-info b.uno-blue { color: #62b6ef; }
+
+/* app chrome */
+
+body[data-game='uno'] .main-content { background: radial-gradient(900px 540px at 75% 4%, rgba(45, 43, 135, .12), transparent 65%); }
+body[data-game='uno'] .finish-card::before { content: 'UNO'; font: 900 20px/1 var(--font-sans); letter-spacing: -.02em; }
+body[data-game='uno'] .club-bar { border-bottom-color: rgba(255, 202, 5, .2); background: var(--glass); }
+body[data-game='uno'] .brand-mark { border: 0; border-radius: 12px; color: #fff; background: conic-gradient(from -45deg, var(--uno-red) 0 25%, var(--uno-yellow) 0 50%, var(--uno-green) 0 75%, var(--uno-blue) 0); box-shadow: 0 6px 18px rgba(8, 117, 191, .26), inset 0 0 0 2px rgba(255, 255, 255, .9); transform: rotate(-6deg); }
+body[data-game='uno'] .brand-glyph { width: 32px; height: 32px; border-radius: 8px; color: #fff; background: rgba(23, 16, 48, .9); font: 900 11px/1 var(--font-sans); letter-spacing: -.02em; transform: rotate(6deg); }
+body[data-game='uno'] .brand em { color: rgba(255, 202, 5, .72); }
+body[data-game='uno'] .profile { border-color: rgba(255, 202, 5, .24); background: linear-gradient(145deg, rgba(237, 28, 36, .12), rgba(8, 117, 191, .12)); }
+body[data-game='uno'] .profile:hover { border-color: rgba(255, 202, 5, .58); background: rgba(255, 202, 5, .08); }
+body[data-game='uno'] .avatar { box-shadow: 0 0 0 2px rgba(255, 202, 5, .45), 0 8px 20px rgba(0, 0, 0, .34); }
+body[data-game='uno'] .profile-info #profileBalance, body[data-game='uno'] .edit-mark { color: var(--uno-yellow); }
+body[data-game='uno'] .online { color: rgba(255, 248, 232, .6); }
+body[data-game='uno'] .online i { background: var(--uno-green); box-shadow: 0 0 0 4px rgba(0, 166, 81, .15); }
+
+/* decorative background props */
+
+body[data-game='uno'] .ambient-glass { background: linear-gradient(180deg, rgba(15, 12, 52, .78), rgba(7, 8, 35, .86)), radial-gradient(120% 80% at 78% -20%, rgba(237, 28, 36, .18), transparent 60%), radial-gradient(90% 70% at 6% 110%, rgba(8, 117, 191, .22), transparent 62%); }
+body[data-game='uno'] .ambient-haze { background: radial-gradient(130% 95% at 50% 45%, rgba(45, 43, 135, .2), transparent 72%), linear-gradient(180deg, rgba(11, 10, 42, .08), rgba(7, 8, 31, .2)); }
+body[data-game='uno'] .amb-uno-ambient { --uno-w: var(--w); box-shadow: 0 calc(var(--w) * .06) calc(var(--w) * .14) rgba(0, 0, 0, .32); }
+body[data-game='uno'] .amb-uno-back { border: calc(var(--w) * .028) solid #fff; border-radius: calc(var(--w) * .12); background: linear-gradient(158deg, #2c2370 0%, #171140 58%, #0b0a22 100%); box-shadow: 0 calc(var(--w) * .06) calc(var(--w) * .14) rgba(0, 0, 0, .4); }
+body[data-game='uno'] .amb-uno-back::before { inset: auto; top: 50%; left: 50%; width: 126%; height: 62%; border: 0; border-radius: 50%; background: linear-gradient(166deg, #fffdf6 0%, #f7f1e2 62%, #e8dec8 100%); transform: translate(-50%, -50%) rotate(-33deg); }
+body[data-game='uno'] .amb-uno-back i { position: relative; z-index: 1; color: var(--uno-red); font: 900 calc(var(--w) * .3)/1 var(--font-sans); letter-spacing: -.05em; opacity: 1; }
+body[data-game='uno'] .amb-uno-chip--red { --chip-base: var(--uno-red); --chip-face: #7f1428; --chip-ink: #fff; }
+body[data-game='uno'] .amb-uno-chip--yellow { --chip-base: var(--uno-yellow); --chip-face: #9a6b00; --chip-ink: #fff; }
+body[data-game='uno'] .amb-uno-chip--green { --chip-base: var(--uno-green); --chip-face: #075b3a; --chip-ink: #fff; }
+body[data-game='uno'] .amb-uno-chip--blue { --chip-base: var(--uno-blue); --chip-face: #064d88; --chip-ink: #fff; }
+
+/* responsive: only the lobby banner and the brand mark need their own values */
+
+@media (max-width: 800px) {
+  body[data-game='uno'] .brand-glyph { width: 24px; height: 24px; font: 900 9px/1 var(--font-sans); }
+}
+
+@media (max-width: 760px) {
+  #lobbyView[data-game='uno'] .hero-banner { background: radial-gradient(90% 72% at 50% 96%, rgba(237, 28, 36, .28), transparent 58%), linear-gradient(160deg, #170d38 0%, #35104f 56%, #24113f 100%); box-shadow: 0 22px 48px rgba(7, 2, 24, .42), inset 0 1px 0 rgba(255, 255, 255, .12), inset 0 -26px 50px rgba(0, 0, 0, .2); }
+}
+
+@media (max-width: 420px) {
+  #lobbyView[data-game='uno'] .hero-banner { background: linear-gradient(165deg, #170d38 0%, #32104c 58%, #24113f 100%); }
+}

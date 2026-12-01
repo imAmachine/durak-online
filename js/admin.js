@@ -1,5 +1,5 @@
 import { createApi } from './api.js';
-import { ADMIN_FILTERS, AVATAR_TINTS, esc, chips } from './shared.js';
+import { ADMIN_FILTERS, AVATAR_TINTS, clubDate, clubMoment, esc, generatePassword, chips, initials } from './shared.js';
 
 const adminPage = document.body.dataset.admin === 'page';
 const adminState = { players: [], query: '', selected: null, loading: false, filter: 'all', sort: 'recent' };
@@ -41,7 +41,6 @@ if (document.querySelector('#modalClose')) document.querySelector('#modalClose')
 function modalHeadingHTML(label, title, subtitle) { return `<div class="modal-label">${esc(label)}</div><h2>${esc(title)}</h2><p class="modal-subtitle">${esc(subtitle)}</p>`; }
 function primaryButtonHTML(id, label, full = false) { return `<button class="primary-btn${full ? ' full' : ''}" id="${id}">${esc(label)}</button>`; }
 function passwordFieldHTML(id, label, type) { return `<label>${esc(label)}<input id="${id}" type="${type}" minlength="4" maxlength="128" value="${esc(generatePassword())}" autocomplete="new-password"></label>`; }
-function initials(name) { return String(name).trim().split(/\s+/).slice(0, 2).map(part => part[0] || '').join('').toUpperCase() || '?'; }
 function avatarHTML(person, className = 'mini-avatar') { const name = typeof person === 'string' ? person : (person && person.name) || '?'; return `<span class="${className} avatar-tint" style="background:${AVATAR_TINTS[0]}">${esc(initials(name))}</span>`; }
 function adminKey() {
   try {
@@ -230,22 +229,6 @@ async function copyText(value) {
   toast(copied ? 'Скопировано' : 'Не удалось скопировать');
 }
 
-function clubMoment(epochMs) {
-  const value = Number(epochMs);
-  return Number.isFinite(value) && value > 0 ? formatClubDate(new Date(value), true) : '';
-}
-
-function clubDate(seconds, withTime) {
-  const value = Number(seconds);
-  return seconds && Number.isFinite(value) && value > 0 ? formatClubDate(new Date(value * 1000), withTime) : '';
-}
-
-function formatClubDate(date, withTime) {
-  const pad = number => String(number).padStart(2, '0');
-  const day = `${pad(date.getDate())}.${pad(date.getMonth() + 1)}.${date.getFullYear()}`;
-  return withTime ? `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}` : day;
-}
-
 const ADMIN_SORTS = [
   ['recent', 'Сначала новые'],
   ['online', 'Сначала онлайн'],
@@ -386,12 +369,6 @@ function adminKind(player) {
 function adminKindLabel(player) {
   const kind = adminKind(player);
   return kind === 'temp' ? 'Клубный вход' : kind === 'discord' ? 'Discord' : 'Старый профиль';
-}
-
-function generatePassword() {
-  const alphabet = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const size = globalThis.crypto && globalThis.crypto.getRandomValues ? globalThis.crypto.getRandomValues(new Uint8Array(14)) : Array.from({ length: 14 }, () => Math.floor(Math.random() * 256));
-  return Array.from(size, byte => alphabet[byte % alphabet.length]).join('');
 }
 
 function openPasswordReset(player) {

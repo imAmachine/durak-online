@@ -79,9 +79,15 @@ pub struct DurableTransition {
     pub accounts: Vec<AccountChange>,
 }
 
+fn default_history_game_type() -> String {
+    "durak".into()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FinishedGameHistory {
     pub room: String,
+    #[serde(default = "default_history_game_type")]
+    pub game_type: String,
     pub mode: String,
     pub at: i64,
     pub loser: String,

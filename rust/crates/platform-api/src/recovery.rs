@@ -26,16 +26,26 @@ impl AppState {
         let mut seated = std::collections::HashSet::new();
         for saved in repository.list_transition_snapshots()? {
             let room: game::Room = serde_json::from_str(&saved.state_json)?;
-            if room.state.status == durak_engine::Status::Playing {
-                for player in room.state.players.iter().filter(|p| !p.left) {
-                    let linked: bool = if seeded_test_identity(&player.id) {
+            let active_players = if room.game == "uno" {
+                room.uno.as_ref().map(|game| game.players.iter().filter(|p| !p.left).map(|p| p.id.clone()).collect::<Vec<_>>()).unwrap_or_default()
+            } else {
+                room.state.players.iter().filter(|p| !p.left).map(|p| p.id.clone()).collect::<Vec<_>>()
+            };
+            let active_status = if room.game == "uno" {
+                room.uno.as_ref().map(|game| game.status).unwrap_or(room.state.status)
+            } else {
+                room.state.status
+            };
+            if active_status == durak_engine::Status::Playing {
+                for player_id in active_players {
+                    let player = player_id;
+                    let linked: bool = if seeded_test_identity(&player) {
                         true
-                    } else if player.id.starts_with("discord:") {
+                    } else if player.starts_with("discord:") {
                         repository.connection().query_row(
                             "SELECT EXISTS (SELECT 1 FROM oauth_identities WHERE provider='discord' AND client_id=?1)",
-                            [&player.id], |row| row.get(0))?
+                            [&player], |row| row.get(0))?
                     } else if let Some(stored) = player
-                        .id
                         .strip_prefix("temp:")
                         .filter(|rest| !rest.is_empty())
                     {
@@ -47,7 +57,7 @@ impl AppState {
                         false
                     };
                     if !linked {
-                        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("active room {} contains an unlinked player {}; administrator must migrate or cancel this room before startup", room.id, player.id)).into());
+                        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("active room {} contains an unlinked player {}; administrator must migrate or cancel this room before startup", room.id, player)).into());
                     }
                 }
             }
@@ -66,6 +76,7 @@ impl AppState {
                     .and_then(|s| s.as_u64())
                     != Some(room.seq)
                 || room.state.players.len() > 6
+                || room.game == "uno" && room.uno.as_ref().is_none_or(|game| game.players.len() > 6)
                 || room.bet < 0
                 || room.pot < 0
                 || room.mode != room.state.mode
@@ -73,19 +84,22 @@ impl AppState {
             {
                 return Err(invalid().into());
             }
+            let saved_players = if room.game == "uno" {
+                room.uno.as_ref().map(|game| game.players.iter().map(|player| (player.id.clone(), player.left)).collect::<Vec<_>>()).unwrap_or_default()
+            } else {
+                room.state.players.iter().map(|player| (player.id.clone(), player.left)).collect::<Vec<_>>()
+            };
             let mut players = std::collections::HashSet::new();
-            for player in &room.state.players {
-                if !players.insert(player.id.clone())
-                    || (!player.left && !seated.insert(player.id.clone()))
-                {
+            for (player_id, left) in saved_players {
+                if !players.insert(player_id.clone()) || (!left && !seated.insert(player_id.clone())) {
                     return Err(invalid().into());
                 }
-                if !accounts.contains_key(&player.id) {
-                    let account = repository.load_account(&player.id)?.ok_or_else(invalid)?;
-                    accounts.insert(player.id.clone(), account);
+                if let std::collections::hash_map::Entry::Vacant(slot) = accounts.entry(player_id) {
+                    let account = repository.load_account(slot.key())?.ok_or_else(invalid)?;
+                    slot.insert(account);
                 }
             }
-            if !room.state.players.is_empty() {
+            if !players.is_empty() {
                 if !players.contains(&room.host) {
                     return Err(invalid().into());
                 }
