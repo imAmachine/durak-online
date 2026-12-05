@@ -104,6 +104,8 @@ pub struct Room {
     #[serde(default = "default_game")]
     pub game: String,
     pub mode: Mode,
+    #[serde(default)]
+    pub cheat: bool,
     pub deck_size: DeckSize,
     pub bet: i64,
     pub host: String,

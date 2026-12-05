@@ -86,11 +86,13 @@ impl DurakState {
         {
             return Err(RuleError::WrongTurn);
         }
-        self.capacity()?;
+        if !self.cheat {
+            self.capacity()?;
+        }
         if self.table.len() >= MAX_TABLE_CARDS {
             return Err(RuleError::TableFull);
         }
-        if !self.table.is_empty() && !self.table_ranks().contains(&card.rank) {
+        if !self.cheat && !self.table.is_empty() && !self.table_ranks().contains(&card.rank) {
             return Err(RuleError::RankMismatch);
         }
         self.remove_card(actor, card)?;
@@ -117,11 +119,13 @@ impl DurakState {
             .iter()
             .position(|r| r.defense.is_none() && target.is_none_or(|c| c == r.attack))
             .ok_or(RuleError::NoUnbeatenRow)?;
-        if !can_beat(
-            self.table[row].attack,
-            card,
-            self.trump.ok_or(RuleError::NoTrump)?,
-        ) {
+        if !self.cheat
+            && !can_beat(
+                self.table[row].attack,
+                card,
+                self.trump.ok_or(RuleError::NoTrump)?,
+            )
+        {
             return Err(RuleError::CannotBeat);
         }
         self.remove_card(actor, card)?;
@@ -140,17 +144,20 @@ impl DurakState {
         {
             return Err(RuleError::TransferUnavailable);
         }
-        let rank = self.table[0].attack.rank;
-        if self.table.iter().any(|r| r.attack.rank != rank) || card.rank != rank {
-            return Err(RuleError::RankMismatch);
-        }
         let next = self
             .next_active_id(actor)
             .ok_or(RuleError::NoNextDefender)?;
-        let ni = self.index(&next).unwrap();
-        if self.players[ni].hand.len() < self.table.len() + 1 || self.table.len() >= MAX_TABLE_CARDS
-        {
-            return Err(RuleError::InsufficientCapacity);
+        if !self.cheat {
+            let rank = self.table[0].attack.rank;
+            if self.table.iter().any(|r| r.attack.rank != rank) || card.rank != rank {
+                return Err(RuleError::RankMismatch);
+            }
+            let ni = self.index(&next).unwrap();
+            if self.players[ni].hand.len() < self.table.len() + 1
+                || self.table.len() >= MAX_TABLE_CARDS
+            {
+                return Err(RuleError::InsufficientCapacity);
+            }
         }
         self.remove_card(actor, card)?;
         self.table.push(TableRow {

@@ -1,6 +1,7 @@
 use crate::{Action, Card, Command, Rank, Suit};
 
 mod actions;
+mod cheat;
 mod draw_order;
 mod reference_cases;
 mod setup;

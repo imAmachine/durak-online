@@ -76,6 +76,7 @@ pub async fn create(
     } else {
         Mode::Classic
     };
+    let cheat = game == "durak" && body.get("cheat").and_then(Value::as_bool).unwrap_or(false);
     let size = if body.get("deckSize").and_then(Value::as_u64) == Some(52) {
         DeckSize::FiftyTwo
     } else {
@@ -102,6 +103,8 @@ pub async fn create(
         return error(StatusCode::BAD_REQUEST, "Недостаточно фишек");
     };
     let account = account.public(true);
+    let mut fresh_state = DurakState::new(vec![id.clone()], mode, size);
+    fresh_state.cheat = cheat;
     let mut r = Room {
         id: rid.clone(),
         name: body
@@ -113,10 +116,11 @@ pub async fn create(
             .collect(),
         game: game.into(),
         mode,
+        cheat,
         deck_size: size,
         bet,
         host: id.clone(),
-        state: DurakState::new(vec![id.clone()], mode, size),
+        state: fresh_state,
         uno: (game == "uno").then(|| UnoState::new(vec![id.clone()])),
         seq: 0,
         events: vec![],
@@ -261,6 +265,7 @@ pub async fn join(
                     hand: vec![],
                     left: false,
                     called_uno: false,
+                    uno_pending: false,
                 });
             }
         }

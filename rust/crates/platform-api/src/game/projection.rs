@@ -17,7 +17,7 @@ pub(super) fn room_summary(
         })
         .collect::<Vec<_>>();
     let room_status = status(r.status());
-    json!({"id":r.id,"name":r.name,"game":r.game,"mode":if r.mode==Mode::Transfer{"transfer"}else{"classic"},"deckSize":if r.game=="uno"{108}else{r.deck_size.card_count()},"bet":r.bet,"status":room_status,"host":accounts.get(&r.host).map(|a| a.name.clone()).unwrap_or_default(),"players":players,"seats":MAX_PLAYERS})
+    json!({"id":r.id,"name":r.name,"game":r.game,"mode":if r.mode==Mode::Transfer{"transfer"}else{"classic"},"deckSize":if r.game=="uno"{108}else{r.deck_size.card_count()},"cheat":r.cheat,"bet":r.bet,"status":room_status,"host":accounts.get(&r.host).map(|a| a.name.clone()).unwrap_or_default(),"players":players,"seats":MAX_PLAYERS})
 }
 pub(super) fn status(s: durak_engine::Status) -> &'static str {
     match s {
@@ -37,17 +37,20 @@ fn uno_snapshot(
     let name = |player_id: &str| accounts.get(player_id).map(|account| account.name.clone()).unwrap_or_else(|| player_id.to_owned());
     let hand = me.map(|player| player.hand.iter().copied().map(super::cards::uno_card_json).collect::<Vec<_>>()).unwrap_or_default();
     let playable = game.playable_cards(id).iter().map(|card| card.id()).collect::<Vec<_>>();
-    let players = game.players.iter().enumerate().map(|(index, player)| json!({"id":player.id,"name":name(&player.id),"seat":index,"cards":player.hand.len(),"connected":connected.contains(&player.id),"left":player.left,"turn":game.current_player.as_deref() == Some(player.id.as_str())})).collect::<Vec<_>>();
+    let players = game.players.iter().enumerate().map(|(index, player)| json!({"id":player.id,"name":name(&player.id),"seat":index,"cards":player.hand.len(),"connected":connected.contains(&player.id),"left":player.left,"forgotUno":player.uno_pending,"turn":game.current_player.as_deref() == Some(player.id.as_str())})).collect::<Vec<_>>();
     let top_card = game.discard.last().copied().map(super::cards::uno_card_json);
     let can_start = r.host == id && game.status != durak_engine::Status::Playing && game.players.iter().filter(|player| !player.left && connected.contains(&player.id)).count() >= MIN_PLAYERS;
     let can_act = game.status == durak_engine::Status::Playing && game.current_player.as_deref() == Some(id);
     let can_choose_color = can_act && game.choose_color_pending;
     let can_draw = can_act && !game.choose_color_pending && (game.draw_pending > 0 || game.drawn_card.is_none());
     let can_pass = game.can_pass(id);
-    let can_call_uno = can_act && !game.choose_color_pending && game.draw_pending == 0 && me.is_some_and(|player| player.hand.len() == 2 && !player.called_uno);
+    let can_call_uno = me.is_some_and(|player| player.uno_pending)
+        || (can_act && !game.choose_color_pending && game.draw_pending == 0 && me.is_some_and(|player| player.hand.len() == 2 && !player.called_uno));
+    let catchable = game.catchable(id);
+    let uno_pending = game.players.iter().filter(|player| player.uno_pending).map(|player| player.id.clone()).collect::<Vec<_>>();
     let can_play = can_act && !game.choose_color_pending && !playable.is_empty();
     let finished = game.winner_id.as_ref().map(|winner| json!({"winnerId":winner,"winner":name(winner)}));
-    json!({"room":{"id":r.id,"name":r.name,"game":"uno","status":status(game.status),"bet":r.bet,"hostId":r.host},"players":players,"you":me.map(|player| json!({"id":player.id,"name":name(&player.id),"hand":hand,"turn":can_act,"canPlay":can_play})),"hand":hand,"playableIds":playable,"topCard":top_card,"discardCount":game.discard.len(),"deck":game.deck.len(),"currentColor":game.current_color.map(|color| color.label()),"currentPlayerId":game.current_player,"direction":game.direction,"drawPending":game.draw_pending,"drawnCardId":game.drawn_card.map(|card| card.id()),"canPlay":can_play,"canDraw":can_draw,"canPass":can_pass,"canChooseColor":can_choose_color,"canCallUno":can_call_uno,"canStart":can_start,"winner":game.winner_id,"finished":finished,"message":r.message,"payout":r.payouts.get(id).copied().unwrap_or(0),"seq":r.seq,"log":r.events.iter().rev().take(SNAPSHOT_LOG_LIMIT).rev().collect::<Vec<_>>()})
+    json!({"room":{"id":r.id,"name":r.name,"game":"uno","status":status(game.status),"bet":r.bet,"hostId":r.host},"players":players,"you":me.map(|player| json!({"id":player.id,"name":name(&player.id),"hand":hand,"turn":can_act,"canPlay":can_play})),"hand":hand,"playableIds":playable,"topCard":top_card,"discardCount":game.discard.len(),"deck":game.deck.len(),"currentColor":game.current_color.map(|color| color.label()),"currentPlayerId":game.current_player,"direction":game.direction,"drawPending":game.draw_pending,"drawnCardId":game.drawn_card.map(|card| card.id()),"canPlay":can_play,"canDraw":can_draw,"canPass":can_pass,"canChooseColor":can_choose_color,"canCallUno":can_call_uno,"catchable":catchable,"unoPending":uno_pending,"canStart":can_start,"winner":game.winner_id,"finished":finished,"message":r.message,"payout":r.payouts.get(id).copied().unwrap_or(0),"seq":r.seq,"log":r.events.iter().rev().take(SNAPSHOT_LOG_LIMIT).rev().collect::<Vec<_>>()})
 }
 
 pub(super) fn snapshot(
@@ -114,9 +117,9 @@ pub(super) fn snapshot(
                 && !game.take_pending
                 && game.defender_id.as_deref() != Some(id)
                 && game.turn_id.as_deref() == game.defender_id.as_deref()))
-        && defender.is_some_and(|p| p.hand.len() > unbeaten)
+        && (game.cheat || defender.is_some_and(|p| p.hand.len() > unbeaten))
         && game.table.len() < MAX_TABLE_CARDS
-        && (game.table.is_empty() || matches_rank);
+        && (game.cheat || game.table.is_empty() || matches_rank);
     let can_defend = me.is_some() && playing && defending && !game.take_pending && unbeaten > 0;
     let can_take = can_defend && !game.table.is_empty();
     let can_pass = active
@@ -139,13 +142,15 @@ pub(super) fn snapshot(
         && !game.take_pending
         && !game.table.is_empty()
         && game.table.len() < MAX_TABLE_CARDS
-        && unbeaten == game.table.len()
-        && game
-            .table
-            .iter()
-            .all(|row| row.attack.rank == game.table[0].attack.rank)
-        && next.is_some_and(|p| p.id != id && p.hand.len() > game.table.len())
-        && me.is_some_and(|p| p.hand.iter().any(|c| c.rank == game.table[0].attack.rank));
+        && next.is_some_and(|p| p.id != id)
+        && (game.cheat
+            || (unbeaten == game.table.len()
+                && game
+                    .table
+                    .iter()
+                    .all(|row| row.attack.rank == game.table[0].attack.rank)
+                && next.is_some_and(|p| p.hand.len() > game.table.len())
+                && me.is_some_and(|p| p.hand.iter().any(|c| c.rank == game.table[0].attack.rank))));
     let can_play = can_attack || can_defend || can_transfer || can_pass;
     let can_start = me.is_some_and(|p| !p.left)
         && r.host == id
@@ -158,7 +163,8 @@ pub(super) fn snapshot(
             >= MIN_PLAYERS;
     let finished = game.finished.as_ref().map(|f| json!({"loser":f.loser_id.as_deref().map(|id| name(Some(id))).unwrap_or_else(|| "—".into()),"loserId":f.loser_id,"draw":f.draw}));
     json!({
-        "room":{"id":r.id,"name":r.name,"mode":if r.mode==Mode::Transfer{"transfer"}else{"classic"},"deckSize":r.deck_size.card_count(),"bet":r.bet,"status":status(game.status),"hostId":r.host},
+        "room":{"id":r.id,"name":r.name,"mode":if r.mode==Mode::Transfer{"transfer"}else{"classic"},"cheat":r.cheat,"deckSize":r.deck_size.card_count(),"bet":r.bet,"status":status(game.status),"hostId":r.host},
+        "cheat":r.cheat,
         "players":game.players.iter().enumerate().map(|(i,p)|json!({"id":p.id,"name":name(Some(&p.id)),"seat":i,"cards":p.hand.len(),"connected":connected.contains(&p.id),"finished":p.finished,"left":p.left,"role":role(&p.id)})).collect::<Vec<_>>(),
         "you":me.map(|p|json!({"id":p.id,"name":name(Some(&p.id)),"finished":p.finished,"left":p.left,"role":role(&p.id),"turn":can_play,"canPlay":can_play,"hand":hand})),
         "hand":hand,"trump":game.trump.map(|s|match s {Suit::Spades=>"♠",Suit::Hearts=>"♥",Suit::Diamonds=>"♦",Suit::Clubs=>"♣"}),"trumpCard":game.trump_card.map(card_json),"deck":game.deck.len(),

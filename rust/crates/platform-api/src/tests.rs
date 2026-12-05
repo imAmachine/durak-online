@@ -957,6 +957,7 @@ async fn unlinked_active_room_fails_closed_at_startup_without_deleting_rows() {
         name: "Locked stakes".into(),
         game: "durak".into(),
         mode: durak_engine::Mode::Classic,
+        cheat: false,
         deck_size: durak_engine::DeckSize::ThirtySix,
         bet: 50,
         host: "discord:legacy".into(),

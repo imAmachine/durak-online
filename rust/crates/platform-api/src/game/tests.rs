@@ -12,6 +12,7 @@ fn room_roundtrip_preserves_private_game_state() {
         name: "test".into(),
         game: "durak".into(),
         mode: Mode::Classic,
+        cheat: false,
         deck_size: DeckSize::ThirtySix,
         bet: 50,
         host: "a".into(),
@@ -67,6 +68,7 @@ fn snapshot_hides_other_hands() {
         name: "test".into(),
         game: "durak".into(),
         mode: Mode::Classic,
+        cheat: false,
         deck_size: DeckSize::ThirtySix,
         bet: 0,
         host: "a".into(),
@@ -131,6 +133,7 @@ fn snapshot_exposes_legacy_fields_and_actions() {
         name: "room".into(),
         game: "durak".into(),
         mode: Mode::Transfer,
+        cheat: false,
         deck_size: DeckSize::ThirtySix,
         bet: 0,
         host: "a".into(),
@@ -286,6 +289,7 @@ async fn offline_cleanup_refunds_all_players_once_without_recording_games() {
         name: "test".into(),
         game: "durak".into(),
         mode: Mode::Classic,
+        cheat: false,
         deck_size: DeckSize::ThirtySix,
         bet: 100,
         host: "a".into(),
@@ -343,6 +347,7 @@ async fn leaving_active_or_finished_player_settles_as_expected() {
             id: "room".into(),
             name: "test".into(),
             mode: Mode::Classic,
+            cheat: false,
             deck_size: DeckSize::ThirtySix,
             bet: 100,
             host: "a".into(),
@@ -442,6 +447,7 @@ fn test_room(players: Vec<&str>, status: durak_engine::Status, bet: i64) -> Room
         name: "test".into(),
         game: "durak".into(),
         mode: Mode::Classic,
+        cheat: false,
         deck_size: DeckSize::ThirtySix,
         bet,
         host: "host".into(),
@@ -624,6 +630,7 @@ async fn draw_returns_stakes_and_records_zero_net_payouts() {
             id: "ROOM".into(),
             name: "test".into(),
             mode: Mode::Classic,
+            cheat: false,
             deck_size: DeckSize::ThirtySix,
             bet: 100,
             host: "host".into(),
@@ -681,6 +688,7 @@ fn uno_room(players: Vec<&str>, current: &str, bet: i64) -> Room {
         name: "test".into(),
         game: "uno".into(),
         mode: Mode::Classic,
+        cheat: false,
         deck_size: DeckSize::ThirtySix,
         bet,
         host: "a".into(),
@@ -760,4 +768,24 @@ async fn leaving_host_hands_the_uno_table_to_a_remaining_player() {
     let room = &rooms["UNO"];
     assert_eq!(room.host, "b");
     assert_eq!(room.status(), durak_engine::Status::Finished);
+}
+#[test]
+fn legacy_rooms_without_the_new_flags_still_load() {
+    use super::*;
+    let mut room = uno_room(vec!["a", "b"], "a", 0);
+    room.cheat = true;
+    room.uno.as_mut().unwrap().players[0].uno_pending = true;
+    let mut value = serde_json::to_value(&room).unwrap();
+    value.as_object_mut().unwrap().remove("cheat");
+    for player in value["uno"]["players"].as_array_mut().unwrap() {
+        player.as_object_mut().unwrap().remove("uno_pending");
+    }
+    let restored: Room = serde_json::from_value(value).unwrap();
+    assert!(!restored.cheat);
+    assert!(restored
+        .uno
+        .unwrap()
+        .players
+        .iter()
+        .all(|player| !player.uno_pending));
 }

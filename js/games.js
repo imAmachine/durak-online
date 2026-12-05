@@ -27,7 +27,8 @@ export function gameById(id) {
 
 export function gameModeLabel(room) {
   const game = gameDefinition(room);
-  return game.modes[room?.mode] || (game.id === 'uno' ? 'Классическая UNO' : (room?.mode === 'transfer' ? 'Переводной' : 'Подкидной'));
+  const base = game.modes[room?.mode] || (game.id === 'uno' ? 'Классическая UNO' : (room?.mode === 'transfer' ? 'Переводной' : 'Подкидной'));
+  return room?.cheat ? `${base} · шулерской` : base;
 }
 
 export function lobbyGameCatalog() {

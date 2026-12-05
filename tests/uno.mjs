@@ -53,6 +53,8 @@ function describeStates() {
     canDraw: state?.canDraw,
     canChoose: state?.canChooseColor,
     canCall: state?.canCallUno,
+    catchable: state?.catchable,
+    pending: state?.unoPending,
     winner: state?.winner,
   })).join(' | ');
 }
@@ -97,7 +99,18 @@ try {
   if (!Array.isArray(firstState.playableIds)) throw new Error('UNO playable cards missing');
   let wildChoiceSeen = false;
   let drawnCardPlayed = false;
+  let caughtUno = false;
   for (let step = 0; step < 2000; step += 1) {
+    const silent = [...states.values()].find(state => state?.room?.status === 'playing' && (state.catchable || []).length);
+    if (silent) {
+      const target = silent.catchable[0];
+      const catcher = credentials.find(account => account.clientId !== target);
+      const result = await post('/api/action', { clientId: catcher.clientId, action: 'catchUno', target });
+      if (result.status === 200) {
+        caughtUno = true;
+        continue;
+      }
+    }
     const current = [...states.values()].find(state => state?.currentPlayerId && state.currentPlayerId === state.you?.id && state.room.status === 'playing' && (state.canPlay || state.canDraw || state.canChooseColor || state.canCallUno || state.canPass));
     if (!current) {
       if ([...states.values()].some(state => state?.room?.status === 'finished')) break;
@@ -110,10 +123,6 @@ try {
     if (current.canChooseColor) {
       wildChoiceSeen = true;
       await act(account, { action: 'chooseColor', color: 'blue' }, seq, current);
-      continue;
-    }
-    if (current.canCallUno && current.hand.length === 2) {
-      await act(account, { action: 'callUno' }, seq, current);
       continue;
     }
     if (current.drawnCardId) {
@@ -129,15 +138,17 @@ try {
       : null;
     await act(account, playable ? { action: 'play', cardId: playable.id } : { action: 'draw' }, seq, current);
   }
-  await waitFor(() => [...states.values()].some(state => state?.room?.status === 'finished'), 30000, 'завершение партии');
+  await waitFor(() => [...states.values()].every(state => state?.room?.status === 'finished'), 30000, 'завершение партии');
+  await waitFor(() => [...states.values()].reduce((total, state) => total + (Number(state?.payout) || 0), 0) === 0, 5000, 'выплата');
   const finished = [...states.values()].find(state => state?.room?.status === 'finished');
   if (!finished.finished?.winnerId || finished.finished.winnerId !== finished.winner) throw new Error('UNO winner is not reported');
   if (finished.finished.winnerId !== finished.you?.id && finished.hand.length === 0) throw new Error('UNO winner detection is wrong');
   const payouts = [...states.values()].map(state => Number(state.payout) || 0);
   if (payouts.reduce((total, value) => total + value, 0) !== 0) throw new Error('UNO payouts do not balance');
+  if (!caughtUno) throw new Error('UNO catch mechanic was never triggered');
   if (!wildChoiceSeen) console.log('UNO: партия завершена без Wild, выбор цвета не проверен этим seed');
   if (!drawnCardPlayed) console.log('UNO: взятая карта ни разу не подошла, ход после добора не проверен этим seed');
-  console.log('UNO: пустой стол на старте, приватность рук, добор с ходом, завершение и выплата проверены');
+  console.log('UNO: пустой стол на старте, приватность рук, добор с ходом, ловля забытого UNO, завершение и выплата проверены');
 } finally {
   for (const stream of streams) stream.destroy();
   await cleanup();

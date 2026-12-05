@@ -75,18 +75,85 @@ fn wild_requires_color_before_the_next_turn() {
 }
 
 #[test]
-fn playing_with_two_cards_requires_uno_call() {
+fn playing_with_two_cards_makes_the_player_catchable() {
+    let game = handmade(
+        vec![card(UnoColor::Red, UnoValue::Number(3)), card(UnoColor::Red, UnoValue::Number(5))],
+        Some(card(UnoColor::Red, UnoValue::Number(9))),
+    );
+    let played = game.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(3))))).unwrap().state;
+    assert_eq!(played.players[0].hand.len(), 1);
+    assert!(played.players[0].uno_pending);
+    assert_eq!(played.current_player.as_deref(), Some("b"));
+    assert_eq!(played.catchable("b"), vec!["a".to_owned()]);
+    assert!(played.catchable("a").is_empty());
+}
+
+#[test]
+fn catching_a_silent_uno_deals_two_cards() {
     let mut game = handmade(
         vec![card(UnoColor::Red, UnoValue::Number(3)), card(UnoColor::Red, UnoValue::Number(5))],
         Some(card(UnoColor::Red, UnoValue::Number(9))),
     );
-    assert_eq!(
-        game.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(3))))),
-        Err(UnoRuleError::UnoRequired)
+    game.deck = vec![
+        card(UnoColor::Blue, UnoValue::Number(1)),
+        card(UnoColor::Blue, UnoValue::Number(2)),
+        card(UnoColor::Blue, UnoValue::Number(3)),
+    ];
+    let played = game.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(3))))).unwrap().state;
+    assert_eq!(played.apply(cmd("a", UnoAction::CatchUno("a".into()))), Err(UnoRuleError::CannotCatch));
+    assert_eq!(played.apply(cmd("b", UnoAction::CatchUno("b".into()))), Err(UnoRuleError::CannotCatch));
+    let caught = played.apply(cmd("b", UnoAction::CatchUno("a".into()))).unwrap().state;
+    assert_eq!(caught.players[0].hand.len(), 3);
+    assert!(!caught.players[0].uno_pending);
+    assert_eq!(caught.current_player.as_deref(), Some("b"));
+    assert_eq!(caught.apply(cmd("b", UnoAction::CatchUno("a".into()))), Err(UnoRuleError::NothingToCatch));
+}
+
+#[test]
+fn the_silent_player_can_still_shout_uno() {
+    let mut game = handmade(
+        vec![card(UnoColor::Red, UnoValue::Number(3)), card(UnoColor::Red, UnoValue::Number(5))],
+        Some(card(UnoColor::Red, UnoValue::Number(9))),
+    );
+    game.deck = vec![card(UnoColor::Blue, UnoValue::Number(1)), card(UnoColor::Blue, UnoValue::Number(2))];
+    let played = game.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(3))))).unwrap().state;
+    let saved = played.apply(cmd("a", UnoAction::CallUno)).unwrap().state;
+    assert!(!saved.players[0].uno_pending);
+    assert_eq!(saved.players[0].hand.len(), 1);
+    assert_eq!(saved.apply(cmd("b", UnoAction::CatchUno("a".into()))), Err(UnoRuleError::NothingToCatch));
+}
+
+#[test]
+fn a_declared_uno_is_safe_before_the_play() {
+    let mut game = handmade(
+        vec![card(UnoColor::Red, UnoValue::Number(3)), card(UnoColor::Red, UnoValue::Number(5))],
+        Some(card(UnoColor::Red, UnoValue::Number(9))),
     );
     game = game.apply(cmd("a", UnoAction::CallUno)).unwrap().state;
-    let played = game.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(3)))));
-    assert!(played.is_ok(), "{played:?}");
+    let played = game.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(3))))).unwrap().state;
+    assert!(!played.players[0].uno_pending);
+    assert_eq!(played.apply(cmd("b", UnoAction::CatchUno("a".into()))), Err(UnoRuleError::NothingToCatch));
+}
+
+#[test]
+fn the_catch_window_closes_when_the_turn_returns() {
+    let mut game = UnoState::new(vec!["a".into(), "b".into(), "c".into()]);
+    game.status = Status::Playing;
+    game.current_player = Some("a".into());
+    game.players[0].hand = vec![card(UnoColor::Red, UnoValue::Number(3)), card(UnoColor::Red, UnoValue::Number(5))];
+    game.players[1].hand = vec![card(UnoColor::Red, UnoValue::Number(1)), card(UnoColor::Red, UnoValue::Number(2))];
+    game.players[2].hand = vec![card(UnoColor::Red, UnoValue::Number(4)), card(UnoColor::Red, UnoValue::Number(6))];
+    game.discard.push(card(UnoColor::Red, UnoValue::Number(9)));
+    game.current_color = Some(UnoColor::Red);
+    let played = game.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(3))))).unwrap().state;
+    assert!(played.players[0].uno_pending);
+    let after_b = played.apply(cmd("b", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(1))))).unwrap().state;
+    assert_eq!(after_b.current_player.as_deref(), Some("c"));
+    assert!(after_b.players[0].uno_pending);
+    let after_c = after_b.apply(cmd("c", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(4))))).unwrap().state;
+    assert_eq!(after_c.current_player.as_deref(), Some("a"));
+    assert!(!after_c.players[0].uno_pending);
+    assert_eq!(after_c.apply(cmd("c", UnoAction::CatchUno("a".into()))), Err(UnoRuleError::NothingToCatch));
 }
 
 #[test]
@@ -163,9 +230,6 @@ fn wild_draw_four_still_allows_choosing_the_color() {
         Some(card(UnoColor::Red, UnoValue::Number(9))),
     );
     game.deck = vec![card(UnoColor::Green, UnoValue::Number(2)), card(UnoColor::Green, UnoValue::Number(3)), card(UnoColor::Green, UnoValue::Number(4)), card(UnoColor::Green, UnoValue::Number(5))];
-    let played = game.apply(cmd("a", UnoAction::Play(wild(UnoValue::WildDrawFour))));
-    assert_eq!(played, Err(UnoRuleError::UnoRequired));
-    game = game.apply(cmd("a", UnoAction::CallUno)).unwrap().state;
     let played = game.apply(cmd("a", UnoAction::Play(wild(UnoValue::WildDrawFour)))).unwrap().state;
     assert!(played.choose_color_pending);
     assert_eq!(played.draw_pending, 4);
@@ -245,4 +309,33 @@ fn skip_moves_the_turn_past_the_next_player() {
     let played = table.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Skip)))).unwrap().state;
     assert_eq!(played.current_player.as_deref(), Some("c"));
     assert_eq!(played.direction, 1);
+}
+
+#[test]
+fn two_silent_players_can_be_caught_independently() {
+    let mut game = UnoState::new(vec!["a".into(), "b".into(), "c".into()]);
+    game.status = Status::Playing;
+    game.current_player = Some("a".into());
+    game.players[0].hand = vec![card(UnoColor::Red, UnoValue::Number(3)), card(UnoColor::Red, UnoValue::Number(5))];
+    game.players[1].hand = vec![card(UnoColor::Red, UnoValue::Number(1)), card(UnoColor::Red, UnoValue::Number(2))];
+    game.players[2].hand = vec![card(UnoColor::Red, UnoValue::Number(4)), card(UnoColor::Red, UnoValue::Number(6))];
+    game.discard.push(card(UnoColor::Red, UnoValue::Number(9)));
+    game.current_color = Some(UnoColor::Red);
+    game.deck = vec![
+        card(UnoColor::Blue, UnoValue::Number(1)),
+        card(UnoColor::Blue, UnoValue::Number(2)),
+        card(UnoColor::Blue, UnoValue::Number(3)),
+        card(UnoColor::Blue, UnoValue::Number(4)),
+    ];
+    let played = game.apply(cmd("a", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(3))))).unwrap().state;
+    let played = played.apply(cmd("b", UnoAction::Play(card(UnoColor::Red, UnoValue::Number(1))))).unwrap().state;
+    assert_eq!(played.current_player.as_deref(), Some("c"));
+    assert_eq!(played.catchable("c"), vec!["a".to_owned(), "b".to_owned()]);
+    let caught = played.apply(cmd("c", UnoAction::CatchUno("a".into()))).unwrap().state;
+    assert_eq!(caught.players[0].hand.len(), 3);
+    assert!(caught.players[1].uno_pending);
+    let caught = caught.apply(cmd("c", UnoAction::CatchUno("b".into()))).unwrap().state;
+    assert_eq!(caught.players[1].hand.len(), 3);
+    assert!(caught.catchable("c").is_empty());
+    assert_eq!(caught.current_player.as_deref(), Some("c"));
 }

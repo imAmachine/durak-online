@@ -303,3 +303,48 @@ fn ledger_resets_for_a_new_room() {
     ledger.observe(&other);
     assert_eq!(ledger.summary(&other)["unseen"], json!(50));
 }
+
+#[test]
+fn a_cheat_table_attaches_any_rank() {
+    let mut st = base();
+    st["table"] = json!([{"attack": card("6♥"), "defense": null}]);
+    with_hand(&mut st, &["7♣"]);
+    st["canAttack"] = json!(true);
+    assert!(attach_options(&st).is_empty());
+    st["room"]["cheat"] = json!(true);
+    assert_eq!(attach_options(&st).len(), 1);
+}
+
+#[test]
+fn a_cheat_table_defends_with_a_card_that_does_not_beat() {
+    let mut st = base();
+    st["table"] = json!([{"attack": card("6♥"), "defense": null}]);
+    with_hand(&mut st, &["7♣"]);
+    st["canDefend"] = json!(true);
+    assert!(defense_options(&st).is_empty());
+    st["room"]["cheat"] = json!(true);
+    assert_eq!(defense_options(&st).len(), 1);
+}
+
+#[test]
+fn a_cheat_table_transfers_any_card() {
+    let mut st = base();
+    st["room"]["cheat"] = json!(true);
+    st["table"] = json!([{"attack": card("6♥"), "defense": null}]);
+    with_hand(&mut st, &["7♣"]);
+    st["canTransfer"] = json!(true);
+    assert_eq!(transfer_options(&st).len(), 1);
+}
+
+#[test]
+fn a_cheat_table_dumps_any_card_under_take() {
+    let mut st = base();
+    st["room"]["cheat"] = json!(true);
+    st["table"] = json!([{"attack": card("6♥"), "defense": null}]);
+    with_hand(&mut st, &["7♣"]);
+    st["canAttack"] = json!(true);
+    st["takePending"] = json!(true);
+    assert_eq!(dump_options(&st).len(), 1);
+    let move_choice = choose_move(&st, None).expect("ход под «беру»");
+    assert_eq!(move_choice["action"], "attack");
+}

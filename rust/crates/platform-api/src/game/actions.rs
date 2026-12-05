@@ -100,6 +100,7 @@ pub async fn action(
             next_room.state.players = ready.iter().map(|player| durak_engine::Player { id: player.clone(), hand: vec![], finished: false, left: false }).collect();
         } else {
             let mut game = DurakState::new(ready.clone(), next_room.mode, next_room.deck_size);
+            game.cheat = next_room.cheat;
             if game.start(&mut SecureRandom).is_err() {
                 return error(StatusCode::BAD_REQUEST, "Не удалось начать игру");
             }
@@ -121,6 +122,7 @@ pub async fn action(
             "play" => body.get("cardId").and_then(uno_card).map(UnoAction::Play),
             "draw" => Some(UnoAction::Draw),
             "callUno" => Some(UnoAction::CallUno),
+            "catchUno" => body.get("target").and_then(Value::as_str).map(|target| UnoAction::CatchUno(target.to_owned())),
             "pass" => Some(UnoAction::Pass),
             "chooseColor" => body.get("color").and_then(Value::as_str).and_then(UnoColor::from_label).map(UnoAction::ChooseColor),
             _ => None,
@@ -137,7 +139,8 @@ pub async fn action(
                     durak_engine::UnoRuleError::WrongTurn => "Сейчас ход другого игрока",
                     durak_engine::UnoRuleError::CardNotInHand => "Этой карты нет в руке",
                     durak_engine::UnoRuleError::CardNotPlayable => "Эта карта не подходит",
-                    durak_engine::UnoRuleError::UnoRequired => "Сначала объявите UNO",
+                    durak_engine::UnoRuleError::NothingToCatch => "Этого игрока уже нельзя поймать",
+                    durak_engine::UnoRuleError::CannotCatch => "Нельзя поймать самого себя",
                     durak_engine::UnoRuleError::ChooseColorRequired => "Сначала выберите цвет",
                     durak_engine::UnoRuleError::CannotChooseColor => "Нельзя выбрать цвет сейчас",
                     durak_engine::UnoRuleError::CannotPass => "Пропускать нечего: сначала возьмите карту",
@@ -155,22 +158,32 @@ pub async fn action(
         let played_card = body.get("cardId").and_then(uno_card);
         let picked_color = body.get("color").and_then(Value::as_str).and_then(UnoColor::from_label);
         let drew_playable = transition.state.drawn_card.is_some();
+        let forgot_uno = transition.state.players.iter().any(|player| player.id == id && player.uno_pending);
         let winner = transition.state.winner_id.clone();
+        let target_name = body
+            .get("target")
+            .and_then(Value::as_str)
+            .and_then(|target| next_accounts.get(target))
+            .map(|account| account.name.clone())
+            .unwrap_or_default();
         next_room.uno = Some(transition.state);
         next_room.message = match (winner.as_deref(), a) {
             (Some(_), _) => format!("{actor_name} выигрывает UNO"),
-            (None, "play") => match played_card {
-                Some(card) => {
-                    let label = uno_card_label(card);
-                    match card.value {
-                        UnoValue::Skip => format!("{actor_name} кладёт {label} — следующий пропускает ход"),
-                        UnoValue::Reverse => format!("{actor_name} кладёт {label} — ход разворачивается"),
-                        UnoValue::DrawTwo => format!("{actor_name} кладёт {label} — следующий берёт две карты"),
-                        UnoValue::WildDrawFour => format!("{actor_name} кладёт {label} и меняет цвет"),
-                        _ => format!("{actor_name} кладёт {label}"),
+            (None, "play") => {
+                let text = match played_card {
+                    Some(card) => {
+                        let label = uno_card_label(card);
+                        match card.value {
+                            UnoValue::Skip => format!("{actor_name} кладёт {label} — следующий пропускает ход"),
+                            UnoValue::Reverse => format!("{actor_name} кладёт {label} — ход разворачивается"),
+                            UnoValue::DrawTwo => format!("{actor_name} кладёт {label} — следующий берёт две карты"),
+                            UnoValue::WildDrawFour => format!("{actor_name} кладёт {label} и меняет цвет"),
+                            _ => format!("{actor_name} кладёт {label}"),
+                        }
                     }
-                }
-                None => format!("{actor_name} кладёт карту"),
+                    None => format!("{actor_name} кладёт карту"),
+                };
+                if forgot_uno { format!("{text} — UNO не объявлен!") } else { text }
             },
             (None, "draw") if drew_playable => format!("{actor_name} берёт карту и может сыграть её"),
             (None, "draw") if forced_draw > 1 => format!("{actor_name} берёт {forced_draw} карты"),
@@ -180,6 +193,7 @@ pub async fn action(
                 None => format!("{actor_name} выбирает цвет"),
             },
             (None, "callUno") => format!("{actor_name} объявляет UNO!"),
+            (None, "catchUno") => format!("{actor_name} ловит {target_name} — штраф две карты"),
             (None, "pass") => format!("{actor_name} пропускает ход"),
             (None, _) => next_room.message.clone(),
         };

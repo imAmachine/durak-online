@@ -10,6 +10,7 @@ impl DurakState {
     pub fn new(ids: Vec<String>, mode: Mode, deck_size: DeckSize) -> Self {
         Self {
             mode,
+            cheat: false,
             deck_size,
             status: Status::Waiting,
             players: ids

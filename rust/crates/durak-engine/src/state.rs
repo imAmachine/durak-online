@@ -47,6 +47,8 @@ pub struct Finished {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DurakState {
     pub mode: Mode,
+    #[serde(default)]
+    pub cheat: bool,
     pub deck_size: DeckSize,
     pub status: Status,
     pub players: Vec<Player>,

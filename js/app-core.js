@@ -96,7 +96,7 @@ async function prepareTemporaryLogin() {
       location.reload();
     } catch (error) {
       button.disabled = false;
-      setDiscordLoginState(true, `Не удалось войти: ${error.message}`);
+      setDiscordLoginState(false, `Не удалось войти: ${error.message}`);
     }
   };
   button.addEventListener('click', submit);
@@ -106,12 +106,10 @@ async function prepareTemporaryLogin() {
 }
 
 function setDiscordLoginState(enabled, message) {
-  const button = document.querySelector('#discordLogin');
   const status = document.querySelector('#discordStatus');
-  if (!button || !status) return;
-  button.disabled = !enabled;
-  button.textContent = enabled ? 'Войти через Discord' : 'Вход через Discord';
+  if (!status) return;
   status.textContent = message;
+  status.dataset.state = enabled ? 'idle' : 'error';
 }
 
 function isDiscordCallback(url) {
@@ -501,6 +499,13 @@ function openCreateModal() {
           ${DECK_SIZES.map(size => `<option value="${size}">${size} карт</option>`).join('\n          ')}
         </select>
       </label>
+      <label>Проверки
+        <select id="mRules">
+          <option value="strict">Следим за правилами</option>
+          <option value="cheat">Шулерской стол</option>
+        </select>
+        <small class="field-hint">В шулерском режиме сервер не проверяет карты: следите за столом сами</small>
+      </label>
       <label class="wide">Ставка
         <select id="mBet">${options}</select>
       </label>
@@ -525,6 +530,7 @@ function openCreateModal() {
           gameType: uno ? 'uno' : 'durak',
           mode: uno ? 'classic' : root.querySelector('#mMode').value,
           deckSize: uno ? 0 : Number(root.querySelector('#mDeck').value),
+          cheat: !uno && root.querySelector('#mRules').value === 'cheat',
           bet: uno ? 0 : Number(root.querySelector('#mBet').value),
         });
         if (data.account) state.account = data.account;
@@ -608,7 +614,7 @@ const UNO_RULES_HTML = `
     <li>«+2» и «+4» передают штраф следующему игроку: он берёт карты и пропускает ход.</li>
     <li>«Стоп» пропускает соперника, «Наоборот» меняет направление хода.</li>
     <li>Если карта из колоды подошла, её можно сразу сыграть или пропустить ход.</li>
-    <li>Если в руке осталось две карты, сначала объявите «UNO!», иначе ход не пройдёт.</li>
+    <li>Останьтесь с одной картой и кричите «UNO!» до того, как это заметят: пока вы молчите, любой за столом может поймать вас и заставить взять две карты.</li>
     <li>Побеждает тот, кто первым останется без карт.</li>
     <li>Выход активного игрока из комнаты завершает партию его поражением. Если все отключились, через пять минут партия отменяется с возвратом ставок.</li>
   </ul>
@@ -678,8 +684,9 @@ function bindMainPage() {
   document.querySelector('#createBtn').addEventListener('click', openCreateModal);
   document.querySelector('#heroCreateBtn').addEventListener('click', openCreateModal);
   document.querySelector('#joinRoomBtn').addEventListener('click', () => openJoinModal());
-  if (document.querySelector('#lobbyRulesBtn')) document.querySelector('#lobbyRulesBtn').addEventListener('click', openRulesModal);
   document.querySelector('#historyBtn').addEventListener('click', openHistoryModal);
+  const rulesButton = document.querySelector('#lobbyRulesBtn');
+  if (rulesButton) rulesButton.addEventListener('click', openRulesModal);
   document.querySelector('#gameRules').addEventListener('click', openRulesModal);
   if (typeof lobbyGameCatalog === 'function') selectLobbyGame(state.lobbyGame);
 }
@@ -955,7 +962,7 @@ function connect() {
   state.source.onopen = () => {
     state.connected = true;
     document.querySelector('#retryConnection').hidden = true;
-    document.querySelector('#connectionStatus').textContent = 'Столы обновляются в реальном времени';
+    document.querySelector('#connectionStatus').textContent = 'На связи';
     document.querySelector('#connectionStatus').dataset.status = 'online';
     renderLobby();
   };
@@ -978,10 +985,13 @@ function connect() {
 }
 
 function sortHand(hand, trump) {
-  const suitOrder = suit => (suit === trump ? SUIT_ORDER.length : SUIT_ORDER.indexOf(suit));
+  const rank = card => RANK_ORDER.indexOf(card.rank);
+  const suit = card => SUIT_ORDER.indexOf(card.suit);
+  const trumpsLast = card => (trump && card.suit === trump ? 1 : 0);
   return [...hand].sort((a, b) => {
-    if (a.suit !== b.suit) return suitOrder(a.suit) - suitOrder(b.suit);
-    return RANK_ORDER.indexOf(a.rank) - RANK_ORDER.indexOf(b.rank);
+    if (trumpsLast(a) !== trumpsLast(b)) return trumpsLast(a) - trumpsLast(b);
+    if (rank(a) !== rank(b)) return rank(a) - rank(b);
+    return suit(a) - suit(b);
   });
 }
 
@@ -1049,6 +1059,7 @@ function actionChipText(game, event) {
   if (event.action === 'draw') return 'берёт карту';
   if (event.action === 'chooseColor') return unoColorName(event.color) || 'смена цвета';
   if (event.action === 'callUno') return 'UNO!';
+  if (event.action === 'catchUno') return 'ловит!';
   if (event.action === 'pass') return 'пропуск';
   return '';
 }
@@ -1268,14 +1279,14 @@ function animateRoundEnd(previous, game, cards, source, handRoot, seatRoot) {
 let cardDrag = null;
 
 function canTransferCard(game, card) {
-  return game.canTransfer && game.table[0]?.attack.rank === card.rank;
+  return game.canTransfer && (game.cheat || game.table[0]?.attack.rank === card.rank);
 }
 
 function tableDropMode(game, card) {
   if (game.room?.game === 'uno') return unoPlayable(game, card.id) ? 'play' : null;
   if (game.you.role === 'defender') return canTransferCard(game, card) ? 'transfer' : null;
   if (!game.canAttack) return null;
-  return !game.table.length || game.table.some(row => row.attack.rank === card.rank || row.defense?.rank === card.rank) ? 'attack' : null;
+  return game.cheat || !game.table.length || game.table.some(row => row.attack.rank === card.rank || row.defense?.rank === card.rank) ? 'attack' : null;
 }
 
 function dragMode(card, element) {
@@ -1290,7 +1301,7 @@ function dragMode(card, element) {
   const zone = element?.closest('#tableDropZone');
   if (game.you.role === 'defender' && pair) {
     const row = game.table.find(row => row.attack.id === pair.dataset.attack);
-    if (game.canDefend && row && !row.defense && beats(row.attack, card, game.trump)) {
+    if (game.canDefend && row && !row.defense && (game.cheat || beats(row.attack, card, game.trump))) {
       return { mode: 'defend', row: row.attack.id, node: pair };
     }
   }
@@ -1489,7 +1500,8 @@ function opponentSeatHTML(player, game) {
   const cardsLabel = game.room.status === 'waiting' ? '' : `, ${Number(player.cards)} ${cardsWord(player.cards)}`;
   const back = uno ? unoCardBackHTML() : cardBackHTML();
   const cardsHTML = game.room.status === 'waiting' ? '' : `<span class="seat-cards"><span class="opponent-fan" aria-hidden="true">${Array.from({ length: Number(player.cards) || 0 }, (_, cardIndex) => `<i style="--fan-index:${cardIndex};--fan-count:${Number(player.cards) || 0}">${back}</i>`).join('')}</span><b aria-hidden="true">${Number(player.cards)}</b>${roleLabel ? `<span class="role-label ${role}">${roleIcon(role)}${roleLabel}${turnLabel}</span>` : ''}</span>`;
-  return `<button class="seat ${isTurn ? 'turn' : ''}" data-seat="${esc(player.id)}" type="button" aria-haspopup="dialog" aria-label="Профиль игрока ${esc(player.name)}${cardsLabel}${roleLabel ? `, ${roleLabel}` : status ? `, ${status}` : ''}">
+  const forgot = Boolean(uno && player.forgotUno);
+  return `<button class="seat ${isTurn ? 'turn' : ''}${forgot ? ' forgot-uno' : ''}" data-seat="${esc(player.id)}" type="button" aria-haspopup="dialog" aria-label="Профиль игрока ${esc(player.name)}${cardsLabel}${forgot ? ', не объявил UNO' : ''}${roleLabel ? `, ${roleLabel}` : status ? `, ${status}` : ''}">
       ${avatarHTML(player)}
       <span class="seat-main"><strong>${esc(player.name)}</strong>${status ? `<span class="seat-state">${status}</span>` : ''}</span>
       ${cardsHTML}
@@ -1538,7 +1550,7 @@ function renderHand(game, previousHand, animateNewCards) {
         state.selectedCardId = state.selectedCardId === button.dataset.card ? null : button.dataset.card;
         handRoot.querySelectorAll('.hand-card.selected').forEach(card => card.classList.remove('selected'));
         if (state.selectedCardId) button.classList.add('selected');
-        const hasTarget = game.you?.role === 'defender' && game.table.some(row => !row.defense && beats(row.attack, game.hand.find(card => card.id === button.dataset.card), game.trump));
+        const hasTarget = game.you?.role === 'defender' && game.table.some(row => !row.defense && (game.cheat || beats(row.attack, game.hand.find(card => card.id === button.dataset.card), game.trump)));
         if (!hasTarget) playCard(button.dataset.card);
       });
     });
@@ -1665,6 +1677,10 @@ function renderUnoGame(game) {
     if (game.canDraw) buttons.push({ action: 'draw', label: Number(game.drawPending) > 1 ? `Взять ${game.drawPending}` : 'Взять карту', style: 'secondary-btn' });
     if (game.canPass) buttons.push({ action: 'pass', label: 'Пропустить', style: 'primary-btn' });
     if (game.canCallUno) buttons.push({ action: 'callUno', label: 'UNO!', style: 'primary-btn uno-call' });
+    (Array.isArray(game.catchable) ? game.catchable : []).forEach(targetId => {
+      const target = (game.players || []).find(player => player.id === targetId);
+      buttons.push({ action: 'catchUno', target: targetId, label: `Поймать ${target?.name || 'игрока'}`, style: 'secondary-btn uno-catch' });
+    });
   }
   if (game.canStart) {
     buttons.push({ action: 'start', label: finished ? 'Играть снова' : 'Начать игру', style: 'primary-btn' });
@@ -1683,7 +1699,7 @@ function renderUnoGame(game) {
   if (motion && turnStarted) nudgeHand();
   if (motion && fresh && last) {
     showSeatAction(actor, actionChipText(game, last));
-    if (last.action === 'callUno') flashUnoCall(document.querySelector('.table'));
+    if (last.action === 'callUno' || last.action === 'catchUno') flashUnoCall(document.querySelector('.table'));
     if (last.action === 'start' && previous && previous.room.status !== 'playing') {
       animateDeal(game, deckSource, handRoot, seatRoot, UNO_INITIAL_HAND_SIZE, unoCardBackHTML());
     }
@@ -1696,6 +1712,7 @@ function renderUnoGame(game) {
       if (under) under.animate([{ opacity: 0, scale: .94 }, { opacity: 1, scale: 1 }], { duration: 320, delay: 90, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' });
     }
     if (last.action === 'draw' && actor && previous) animateUnoDraw(game, previous, actor, myId, deckSource, handRoot, seatRoot);
+    if (last.action === 'catchUno' && last.target && previous) animateUnoDraw(game, previous, last.target, myId, deckSource, handRoot, seatRoot);
   }
   renderFinish(game);
 }
@@ -1737,7 +1754,7 @@ function renderGame() {
     turnStarted = trackTurn(game, Boolean(game.you?.turn));
   }
   const modeLabel = gameModeLabel(game.room);
-  document.querySelector('#tableMode').textContent = `${modeLabel}${game.room.bet ? ` · Ставка ${chips(game.room.bet)}` : ''}`;
+  document.querySelector('#tableMode').textContent = `${modeLabel}${game.room.deckSize ? ` · ${game.room.deckSize} карт` : ''}${game.room.bet ? ` · ставка ${chips(game.room.bet)}` : ''}`;
   document.querySelector('#roomCode').textContent = `КОД ${game.room.id}`;
 
   const trump = document.querySelector('#trumpCard');
@@ -1952,9 +1969,9 @@ function renderActionButtons(buttons) {
   const signature = JSON.stringify(buttons);
   if (actions.dataset.signature === signature) return;
   actions.dataset.signature = signature;
-  actions.innerHTML = buttons.map(button => `<button class="${button.style}" ${button.disabled ? 'disabled' : ''} ${button.action ? `data-action="${button.action}"` : ''} ${button.cardId ? `data-card="${button.cardId}"` : ''}>${esc(button.label)}</button>`).join('');
+  actions.innerHTML = buttons.map(button => `<button class="${button.style}" ${button.disabled ? 'disabled' : ''} ${button.action ? `data-action="${button.action}"` : ''} ${button.cardId ? `data-card="${button.cardId}"` : ''} ${button.target ? `data-target="${esc(button.target)}"` : ''}>${esc(button.label)}</button>`).join('');
   actions.querySelectorAll('button[data-action]').forEach(element => {
-    element.addEventListener('click', () => act(element.dataset.action, element.dataset.card));
+    element.addEventListener('click', () => act(element.dataset.action, element.dataset.card, null, element.dataset.target));
   });
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
     actions.querySelectorAll('button').forEach((button, index) => {
@@ -1994,7 +2011,7 @@ function cardMove(game, cardId, targetCardId) {
       }
       return moveError('Сейчас подкидывать нечем');
     }
-    if (game.table.length && !game.table.some(row => row.attack.rank === card.rank || (row.defense && row.defense.rank === card.rank))) {
+    if (!game.cheat && game.table.length && !game.table.some(row => row.attack.rank === card.rank || (row.defense && row.defense.rank === card.rank))) {
       return moveError(`Можно подкидывать только ${[...new Set(game.table.flatMap(row => [row.attack.rank, row.defense ? row.defense.rank : row.attack.rank]))].join(', ')}`);
     }
     return { args: ['attack', cardId] };
@@ -2005,11 +2022,12 @@ function cardMove(game, cardId, targetCardId) {
     }
     if (game.takePending) return moveError('Вы уже решили взять карты');
     if (!game.canDefend) return moveError('Сейчас отбивать нечего');
+    const fits = item => game.cheat || beats(item.attack, card, game.trump);
     const row = targetCardId
       ? game.table.find(item => !item.defense && item.attack.id === targetCardId)
-      : game.table.find(item => !item.defense && beats(item.attack, card, game.trump)) || game.table.find(item => !item.defense);
+      : game.table.find(item => !item.defense && fits(item)) || game.table.find(item => !item.defense);
     if (!row) return moveError('Сейчас отбивать нечего');
-    if (!beats(row.attack, card, game.trump)) {
+    if (!fits(row)) {
       return moveError(`Карта ${card.rank}${card.suit} не бьёт ${row.attack.rank}${row.attack.suit}`);
     }
     return { args: ['defend', cardId, row.attack.id] };
@@ -2024,7 +2042,7 @@ async function playCard(cardId, targetCardId = null) {
   return toast(move.message);
 }
 
-async function act(action, cardId, targetCardId = null) {
+async function act(action, cardId, targetCardId = null, target = null) {
   if (state.actionPending) return;
   if (!state.connected) return toast('Нет связи с сервером. Переподключаемся…');
   state.actionPending = true;
@@ -2032,7 +2050,7 @@ async function act(action, cardId, targetCardId = null) {
   renderActions(state.game);
   document.querySelector('#gameScreen').setAttribute('aria-busy', 'true');
   try {
-    await api('/api/action', { clientId, action, ...(action === 'chooseColor' ? { color: cardId } : { cardId }), targetCardId });
+    await api('/api/action', { clientId, action, ...(action === 'chooseColor' ? { color: cardId } : { cardId }), targetCardId, ...(target ? { target } : {}) });
     clearTimeout(state.actionTimer);
     state.actionTimer = setTimeout(() => {
       if (!state.actionPending) return;
@@ -2139,7 +2157,7 @@ function ambientObjectHTML(width) {
   if (document.body.dataset.game === 'uno') {
     const colors = ['red', 'yellow', 'green', 'blue'];
     const color = pick(colors);
-    const value = pick(['1', '4', '7', '+2', '↻']);
+    const value = pick(['1', '4', '7', 'draw-two', 'reverse']);
     const roll = Math.random();
     if (roll < .24) return `<span class="amb-chip amb-uno-chip amb-uno-chip--${color}" style="--w:${Math.round(width * .56)}px"></span>`;
     if (roll < .48) return '<span class="amb-card amb-card--back amb-uno-back"><i>UNO</i></span>';

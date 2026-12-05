@@ -47,6 +47,10 @@ fn is_trump(c: &Value, st: &Value) -> bool {
     !st["trump"].is_null() && c["suit"] == st["trump"]
 }
 
+fn cheat(st: &Value) -> bool {
+    st["room"]["cheat"] == true
+}
+
 fn hand(st: &Value) -> Vec<Value> {
     st["hand"].as_array().cloned().unwrap_or_default()
 }
@@ -84,7 +88,7 @@ pub fn attach_options(st: &Value) -> Vec<Value> {
         return vec![];
     }
     let cards = hand(st);
-    if table(st).is_empty() {
+    if table(st).is_empty() || cheat(st) {
         return cards;
     }
     let ranks = table_ranks(st);
@@ -105,7 +109,7 @@ pub fn defense_options(st: &Value) -> Vec<(Value, Value)> {
         }
         let attack = &row["attack"];
         for c in hand(st) {
-            if beats(attack, &c, st["trump"].as_str().unwrap_or("")) {
+            if cheat(st) || beats(attack, &c, st["trump"].as_str().unwrap_or("")) {
                 options.push((row.clone(), c));
             }
         }
@@ -117,6 +121,9 @@ pub fn defense_options(st: &Value) -> Vec<(Value, Value)> {
 pub fn transfer_options(st: &Value) -> Vec<Value> {
     if st["canTransfer"] != true {
         return vec![];
+    }
+    if cheat(st) {
+        return hand(st);
     }
     let rank = match table_ranks(st).first() {
         Some(rank) => rank.clone(),
@@ -135,7 +142,7 @@ pub fn dump_options(st: &Value) -> Vec<Value> {
     let ranks = table_ranks(st);
     let mut cards: Vec<Value> = hand(st)
         .into_iter()
-        .filter(|c| ranks.iter().any(|r| Some(r.as_str()) == c["rank"].as_str()))
+        .filter(|c| cheat(st) || ranks.iter().any(|r| Some(r.as_str()) == c["rank"].as_str()))
         .filter(|c| !is_trump(c, st))
         .collect();
     cards.sort_by_key(rank_of);

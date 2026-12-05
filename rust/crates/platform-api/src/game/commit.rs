@@ -13,7 +13,7 @@ fn record_room(
     r.seq += 1;
     let room_status = status(r.status());
     let turn_id = r.turn_id();
-    let ev = json!({"seq":r.seq,"at":now(),"action":action,"actorId":if actor.is_empty(){None}else{Some(actor)},"actorName":accounts.get(actor).map(|a|a.name.as_str()).unwrap_or(""),"cardId":data.get("cardId"),"targetCardId":data.get("targetCardId"),"color":data.get("color"),"status":room_status,"turnId":turn_id,"attackerId":r.state.attacker_id,"defenderId":r.state.defender_id,"message":r.message});
+    let ev = json!({"seq":r.seq,"at":now(),"action":action,"actorId":if actor.is_empty(){None}else{Some(actor)},"actorName":accounts.get(actor).map(|a|a.name.as_str()).unwrap_or(""),"cardId":data.get("cardId"),"targetCardId":data.get("targetCardId"),"target":data.get("target"),"color":data.get("color"),"status":room_status,"turnId":turn_id,"attackerId":r.state.attacker_id,"defenderId":r.state.defender_id,"message":r.message});
     r.events.push(ev);
     if r.events.len() > EVENT_LIMIT {
         r.events.remove(0);

@@ -136,6 +136,7 @@ try {
   check('снимок защитника: можно взять', stateOf(defenderSeat).canTake === true);
   check('журнал: карта хода', stateOf(defenderSeat).log.some(event => event.action === 'attack' && event.cardId === attackCard.id), JSON.stringify(stateOf(defenderSeat).log));
 
+  await waitFor(() => (stateOf(attackerSeat)?.log || []).some(event => event.action === 'attack' && event.cardId === attackCard.id));
   const turnWatch = watch(attackerSeat, { since: stateOf(attackerSeat).seq, until: 'your-turn', timeout: 6000 });
   const took = await post('/api/action', { clientId: defenderSeat, action: 'take' });
   check('защитник взял карты', took.status === 200 && took.data.ok === true, JSON.stringify(took.data));

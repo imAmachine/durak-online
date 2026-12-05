@@ -8,6 +8,7 @@
 .login-panel .discord-login { min-height: 48px; }
 .login-panel .discord-login:focus-visible { outline: 3px solid var(--brass-bright); outline-offset: 4px; }
 .login-panel .discord-status { display: block; min-height: 2.5em; margin: 18px 0 0; color: var(--ivory-dim); line-height: 1.5; }
+.login-panel .discord-status[data-state="error"] { color: var(--red); }
 
 /* login fields and account actions */
 .login-field { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; color: var(--brass); font: 600 10px/1.4 var(--font-sans); letter-spacing: .18em; text-transform: uppercase; }
